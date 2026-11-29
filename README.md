@@ -9,9 +9,14 @@ A free web app for climbers who train with a **Tindeq Progressor**. It also suit
   - isometric programs with load suggestions that adapt to your pain
   - Schöffl's return-to-climbing timeline
   - an H-taping guide
+- **One-finger testing:** isolate a single finger on the Progressor (and log wall-anchor setups separately) to follow the injured finger against the same finger on the other hand, as in Iruretagoiena-Urbieta et al. (2020).
 - **Climbing logs:** Kilter board with a skill hexagon, plus outdoor boulders (Font/V) and routes (French/YDS) with a progress chart.
 - **Weight log** with a 7-day trend, and daily quests, ranks and badges to keep you logging. Each section can be switched on or off.
 - **Languages:** Español, English, Català, Valencià, Euskara, Galego, Français and Deutsch.
+
+## References
+
+All studies behind the tests and rehab programs are listed in the app under **Settings → References**.
 
 ## Your data stays with you
 
