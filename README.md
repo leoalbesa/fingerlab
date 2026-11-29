@@ -9,8 +9,9 @@ A free web app for climbers who train with a **Tindeq Progressor**. It also suit
   - isometric programs with load suggestions that adapt to your pain
   - Schöffl's return-to-climbing timeline
   - an H-taping guide
-- **Weight log** with a 7-day trend, a **Kilter skill hexagon**, and daily quests, ranks and badges to keep you logging.
-- **Languages:** Español, English, Euskara, Català and Valencià.
+- **Climbing logs:** Kilter board with a skill hexagon, plus outdoor boulders (Font/V) and routes (French/YDS) with a progress chart.
+- **Weight log** with a 7-day trend, and daily quests, ranks and badges to keep you logging. Each section can be switched on or off.
+- **Languages:** Español, English, Català, Valencià, Euskara, Galego, Français and Deutsch.
 
 ## Your data stays with you
 
