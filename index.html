@@ -1858,9 +1858,19 @@ function mergeInto(T, d) { // add what T doesn't have yet; never overwrites
     T[k] = T[k] || []; const have = new Set(T[k].map(x => x.id || x.date));
     (d[k] || []).forEach(x => { const id = x && (x.id || x.date); if (id && !have.has(id)) { T[k].push(x); have.add(id); } });
   });
-  T.settings = Object.assign({}, d.settings || {}, T.settings || {});
+  mergeSettings(T, d);
   if (d.prog && !Object.keys(T.prog || {}).length) T.prog = d.prog;
-  if (d.mstate && !T.mstate) T.mstate = d.mstate;
+}
+function mergeSettings(T, d) { // fill what the target is missing; keep the backup's game progress and calendar if they are further along
+  const cur = T.settings = T.settings || {}, inc = d.settings || {};
+  Object.entries(inc).forEach(([k, v]) => {
+    if (k === 'params') { cur.params = cur.params || {}; Object.entries(v || {}).forEach(([t, pv]) => { if (!cur.params[t] || !Object.keys(cur.params[t]).length) cur.params[t] = pv; }); }
+    else if (k === 'planAnchor') { }
+    else if (cur[k] == null || (typeof cur[k] === 'object' && !Array.isArray(cur[k]) && !Object.keys(cur[k]).length)) cur[k] = v;
+  });
+  if (inc.planAnchor) cur.planAnchor = inc.planAnchor; else delete cur.planAnchor; // recomputed from the earliest result
+  const m = T.mstate, im = d.mstate;
+  if (im && (!m || (im.rung || 0) > (m.rung || 0) || (!(m.rung || 0) && !Object.keys(m.ex || {}).length))) T.mstate = im;
 }
 function importAll(d) {
   let n = 0, cur = null;
@@ -1891,7 +1901,7 @@ function importJson(file) {
       if (d.prog && !Object.keys(DB.prog || {}).length) DB.prog = d.prog;
       const wk = new Set((DB.weights || []).map(w => w.id || w.date + '|' + w.kg)); (d.weights || []).forEach((w, i) => { if (w && w.date && !wk.has(w.id || w.date + '|' + w.kg)) { if (!w.id) w.id = 'wi' + Date.now().toString(36) + i; DB.weights.push(w); } });
       const md = new Set((DB.missions || []).map(m => m.date)); DB.missions = DB.missions || []; (d.missions || []).forEach(m => { if (m && m.date && !md.has(m.date)) DB.missions.push(m); });
-      if (d.mstate && !DB.mstate) DB.mstate = d.mstate;
+      mergeSettings(DB, d);
       const kc = new Set((DB.climbs || []).map(c => c.id)); (d.climbs || []).forEach(c => { if (c && c.id && !kc.has(c.id)) DB.climbs.push(c); });
       DB.outdoor = DB.outdoor || []; const oc = new Set(DB.outdoor.map(c => c.id)); (d.outdoor || []).forEach(c => { if (c && c.id && !oc.has(c.id)) DB.outdoor.push(c); });
       if (d.settings && d.settings.goalKg && !DB.settings.goalKg) DB.settings.goalKg = d.settings.goalKg;
