@@ -57,3 +57,14 @@ All studies behind the tests and rehab programs are listed in the app under **Se
 Hecha por Leo 🧗 · estudiante de fisioterapia y escalador. Made by Leo 🧗 · physio student & climber.
 
 La app da orientación general; no sustituye la valoración de tu médico o fisio. The app gives general guidance; it doesn't replace assessment by your doctor or physio.
+
+💬 **Opinión / Feedback:** [formulario de 2 minutos / 2-minute form](https://docs.google.com/forms/d/e/1FAIpQLSeEUMEDqn5XYsmRFottdAE6assqVLFGTGwfy4QHRNckS8VeoA/viewform)
+
+## Licencia / License
+
+© 2026 Leo ([github.com/leoalbesa](https://github.com/leoalbesa)). Todos los derechos reservados / All rights reserved.
+
+- **Usar la app es gratis para todos**, incluidas las clínicas con sus pacientes. / **Using the app is free for everyone**, including clinics with their patients.
+- **Copiar, vender o republicar el código requiere permiso.** / **Copying, selling or republishing the code requires permission.**
+
+Detalles en / Details in [LICENSE](LICENSE).
