@@ -1,7 +1,7 @@
 {
-  "name": "Progressor Tracker",
-  "short_name": "Progressor",
-  "description": "Finger-strength tests with a Tindeq Progressor, pulley rehab and climbing progress. Unofficial app.",
+  "name": "FingerLab",
+  "short_name": "FingerLab",
+  "description": "Finger-strength tests, pulley rehab and climbing progress. Works with the Tindeq Progressor. Independent app, not made or endorsed by Tindeq.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

@@ -1,16 +1,16 @@
-# Progressor Tracker
+# FingerLab
 
-**👉 Abre la app / Open the app: https://leoalbesa.github.io/progressor-tracker/**
+**👉 Abre la app / Open the app: https://leoalbesa.github.io/fingerlab/**
 
-![Progressor Tracker](assets/og.jpg)
+![FingerLab](assets/og.jpg)
 
-*App no oficial, sin relación con Tindeq. · Unofficial app, not affiliated with Tindeq.*
+*App independiente, no creada ni respaldada por Tindeq. Compatible con el Tindeq Progressor. · Independent app, not made or endorsed by Tindeq. Works with the Tindeq Progressor.*
 
 [Español](#español) · [English](#english)
 
 ## Español
 
-App web gratuita, sin cuenta y sin anuncios para escaladores que entrenan con un **Tindeq Progressor**. También sirve a fisios que quieran registrar sesiones de fuerza de dedos de sus pacientes.
+App web gratuita, sin cuenta y sin anuncios para escaladores que entrenan con un **Tindeq Progressor** (dispositivo compatible). También sirve a fisios que quieran registrar sesiones de fuerza de dedos de sus pacientes.
 
 - **Tests de fuerza de dedos por Bluetooth:** tirón máximo, fuerza crítica (Giles et al.), repeaters y aguante, con calentamiento guiado.
 - **Rehabilitación de lesiones de polea:**
@@ -28,11 +28,13 @@ App web gratuita, sin cuenta y sin anuncios para escaladores que entrenan con un
 
 **Requisitos:** **Chrome o Edge** en ordenador o móvil Android para conectar el Progressor. Safari y los navegadores de iPhone no admiten Web Bluetooth. Sin dispositivo puedes probar el **modo demo**. En el móvil puedes instalarla como app desde el menú del navegador ("Añadir a pantalla de inicio").
 
+La conexión usa la [API Bluetooth pública del Progressor](https://tindeq.com/progressor_api/).
+
 Todos los estudios en los que se basan los tests y la rehabilitación están en la app, en **Ajustes → Referencias**.
 
 ## English
 
-A free web app for climbers who train with a **Tindeq Progressor**. It also suits physios who track finger-strength sessions.
+A free web app for climbers who train with a **Tindeq Progressor** (supported device). It also suits physios who track finger-strength sessions.
 
 - **Finger-strength tests over Bluetooth:** Max pull, Critical force (Giles et al.), Repeaters and Endurance hold, plus a guided warm-up.
 - **Pulley-injury rehab:**
@@ -49,6 +51,8 @@ A free web app for climbers who train with a **Tindeq Progressor**. It also suit
 **Your data stays with you:** there is no account and no server. Everything is saved in your own browser on your own device. Use **Settings → Export** to keep a copy or to move your data to another device.
 
 **Requirements:** **Chrome or Edge** on a computer or an Android phone to connect the Progressor. Safari and iPhone browsers don't support Web Bluetooth. Without a device you can still try **Demo mode**. On a phone you can install it as an app from the browser menu ("Add to Home screen").
+
+The connection uses the [public Progressor Bluetooth API](https://tindeq.com/progressor_api/).
 
 All studies behind the tests and rehab programs are listed in the app under **Settings → References**.
 
