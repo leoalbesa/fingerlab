@@ -2580,7 +2580,13 @@ const UNLOCK = { pushup: 15, pike: 10, epike: 10, hshold: 30, hsneg: 5 };
 function mState() { DB.mstate = DB.mstate || { rung: 0, ex: {}, swap: {} }; DB.mstate.ex = DB.mstate.ex || {}; DB.mstate.swap = DB.mstate.swap || {}; return DB.mstate; }
 function exTarget(k) { const m = mState(); return m.ex[k] && m.ex[k].target ? m.ex[k].target : EXERCISES[k].start; }
 const restDays = () => Array.isArray(DB.settings.restDays) ? DB.settings.restDays : [0]; // 0 = Sunday … 6 = Saturday
-const isRestDay = ds => restDays().includes(new Date(ds + 'T12:00:00').getDay());
+function restDaysOn(ds) { // changing rest days never rewrites the past: each change applies from the day it was made
+  const h = DB.settings.restHist; let days = [0];
+  if (Array.isArray(h)) for (const e of h) { if (e.from <= ds) days = e.days; else break; }
+  else if (Array.isArray(DB.settings.restDays) && ds >= todayStr()) days = DB.settings.restDays;
+  return days;
+}
+const isRestDay = ds => restDaysOn(ds).includes(new Date(ds + 'T12:00:00').getDay());
 const isRecoveryDay = ds => isRestDay(ds) && !(DB.mstate && DB.mstate.swap && DB.mstate.swap[ds]);
 function restChips(prefix) { // Monday first, weekday names in the user's language
   const order = [1, 2, 3, 4, 5, 6, 0], on = restDays();
@@ -2591,7 +2597,10 @@ function bindRestChips(el, onChange) {
     const b = e.target.closest('[data-rd]'); if (!b) return;
     const d = +b.dataset.rd, cur = new Set(restDays());
     if (cur.has(d)) cur.delete(d); else { if (cur.size >= 3) { toast('Pick up to 3 rest days'); return; } cur.add(d); }
-    DB.settings.restDays = [...cur].sort(); b.classList.toggle('active', cur.has(d)); save(); if (onChange) onChange();
+    DB.settings.restDays = [...cur].sort();
+    const h = Array.isArray(DB.settings.restHist) ? DB.settings.restHist : [], t = todayStr();
+    if (h.length && h[h.length - 1].from === t) h[h.length - 1].days = DB.settings.restDays; else h.push({ from: t, days: DB.settings.restDays });
+    DB.settings.restHist = h; b.classList.toggle('active', cur.has(d)); save(); if (onChange) onChange();
   });
 }
 const PUSHTEST_EVERY = 14; // every other Wednesday, starting the Wednesday after the profile's first Saturday
@@ -3528,7 +3537,8 @@ function showWelcome() {
 }
 init();
 initProfiles();
-initOutdoor(); renderModList(); applyModules(); initLangPicker(); renderRestSet(); bindRestChips($('#restSet'), () => renderMissions(true));
+initOutdoor(); renderModList(); applyModules(); initLangPicker(); if (Array.isArray(DB.settings.restDays) && !Array.isArray(DB.settings.restHist)) { DB.settings.restHist = [{ from: todayStr(), days: DB.settings.restDays }]; save(); }
+renderRestSet(); bindRestChips($('#restSet'), () => renderMissions(true));
 renderEqSet(); $('#eqSet').onchange = e => { const k = e.target.dataset.eq; if (!k) return; DB.settings.equip = Object.assign({}, DB.settings.equip, { [k]: e.target.checked }); save(); renderMissions(true); };
 I18N.start(i18nDict());
 if (FIRST_RUN) showWelcome();
