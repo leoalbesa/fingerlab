@@ -888,7 +888,7 @@ let storageOK = true;
 function load() {
   try {
     const d = readProfileData(PROFILES.active);
-    if (d) { Object.assign(DB.settings, d.settings || {}); DB.sessions = d.sessions || []; DB.injuries = d.injuries || []; DB.prog = d.prog || {}; DB.weights = d.weights || []; DB.climbs = d.climbs || []; DB.outdoor = d.outdoor || []; DB.missions = d.missions || []; DB.mstate = d.mstate || null; DB.weights.forEach((w, i) => { if (!w.id) w.id = 'w' + Date.parse(w.date) .toString(36) + i; }); }
+    if (d) { Object.assign(DB.settings, d.settings || {}); DB.sessions = d.sessions || []; DB.injuries = d.injuries || []; DB.prog = d.prog || {}; DB.weights = d.weights || []; DB.climbs = d.climbs || []; DB.outdoor = d.outdoor || []; DB.missions = d.missions || []; DB.mstate = d.mstate || null; DB.game = d.game || {}; DB.weights.forEach((w, i) => { if (!w.id) w.id = 'w' + Date.parse(w.date) .toString(36) + i; }); }
   } catch (e) { storageOK = false; }
 }
 function save() {
