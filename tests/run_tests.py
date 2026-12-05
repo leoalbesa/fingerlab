@@ -3,7 +3,7 @@
 1. Snapshots: every screen, in all 8 languages, with the fixture data and a fixed clock. The visible text is
    compared with tests/snapshots.json, so a refactor that should change nothing can be proved to change nothing.
    After an intended visible change, review the diff and run with --update to accept it.
-2. Flows: the key behaviours in Demo mode (level popup, Both hands, forms, language switch).
+2. Flows: the key behaviours in Demo mode (level popup, Both hands, Stop & discard and delete confirmations, forms).
 Any JavaScript error on the page fails the run.
 """
 import json
@@ -117,6 +117,9 @@ def flow_both_hands(app, injured, stop_after_first=False):
     page.evaluate('() => { startTest(); if (!T) startTest(); }')
     first = 'R' if injured else 'L'
     check(page.evaluate('() => T && T.hand') == first, f'starts with the {"injured right" if injured else "left"} hand')
+    page.wait_for_timeout(600)
+    word = 'RIGHT' if injured else 'LEFT'
+    check(page.evaluate("() => $('#phaseLabel').textContent").startswith(word + ' · '), f'screen says {word} during the first hand')
     if stop_after_first:
         page.wait_for_timeout(3000)
         page.evaluate('() => finishTest(true)')
@@ -129,6 +132,37 @@ def flow_both_hands(app, injured, stop_after_first=False):
         check(page.evaluate("() => DB.sessions.map(s => s.hand).join('')") == ('RL' if injured else 'LR'), 'one result per hand, in order')
         check(page.evaluate("() => testDone(todayStr(), { type: 'max', hands: 'B' })"), 'Test day mission counts as done')
     no_errors(page, 'Both hands')
+    page.close()
+
+
+def flow_discard(app):
+    print('flow: Stop & discard and delete confirmations')
+    page = app.open(empty())
+    page.evaluate("() => { switchView('train'); $('#hand').value = 'B'; renderTestPicker(); startDemo(); }")
+    page.wait_for_timeout(1000)
+    page.evaluate('() => { startTest(); if (!T) startTest(); }')
+    page.wait_for_timeout(1500)
+    page.click('#btnDiscard')
+    page.wait_for_timeout(200)
+    check(page.evaluate('() => !!T') and page.evaluate("() => $('#btnDiscard').textContent") == 'Discard this test?', 'one tap only asks to confirm')
+    page.click('#btnDiscard')
+    page.wait_for_timeout(300)
+    check(page.evaluate('() => !T && DB.sessions.length === 0'), 'second tap discards, nothing saved')
+    check(page.evaluate("() => $('#hand').value") == 'B', 'Both still selected after discarding the first hand')
+    page.evaluate('() => startTest()')
+    ok = run_until(page, "() => T && T.hand === 'R' && T.plan[T.idx].kind === 'work'")
+    check(ok and page.evaluate('() => DB.sessions.length') == 1, 'left hand saved, right hand running')
+    page.click('#btnDiscard'); page.click('#btnDiscard')
+    page.wait_for_timeout(300)
+    check(page.evaluate("() => !T && DB.sessions.length === 1 && $('#hand').value === 'R'"), 'discarding the right hand keeps the left result and leaves Right selected')
+    page.evaluate("() => showSession(DB.sessions[0], 'result')")
+    page.click('#btnDeleteResult')
+    page.wait_for_timeout(200)
+    check(page.evaluate('() => DB.sessions.length') == 1, 'Delete this result asks before deleting')
+    page.click('#btnDeleteResult')
+    page.wait_for_timeout(200)
+    check(page.evaluate('() => DB.sessions.length') == 0, 'second tap deletes it')
+    no_errors(page, 'discard')
     page.close()
 
 
@@ -173,6 +207,7 @@ def main():
         flow_both_hands(app, injured=False)
         flow_both_hands(app, injured=True)
         flow_both_hands(app, injured=False, stop_after_first=True)
+        flow_discard(app)
         flow_forms(app)
         flow_warmup_resume(app)
     print(f'\n{"ALL PASSED" if not failures else str(len(failures)) + " FAILED"}')

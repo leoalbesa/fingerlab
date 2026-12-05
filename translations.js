@@ -1,6 +1,11 @@
 // FingerLab translations. Key = the English text in the app; value = [es, ca, eu, gl, de, fr].
 // Valencian (va) is derived from Catalan in i18n.js. Placeholders: {0}, {1}… numbers/dates, {t0}… fixed terms, {*} any text.
 const I18N_DICT = {
+  "Stop & discard": ["Parar y descartar", "Atura i descarta", "Gelditu eta baztertu", "Parar e descartar", "Stopp & verwerfen", "Arrêter et supprimer"],
+  "Discard this test?": ["¿Descartar este test?", "Descartar aquest test?", "Proba hau baztertu?", "Descartar este test?", "Diesen Test verwerfen?", "Supprimer ce test ?"],
+  "Test discarded – nothing saved.": ["Test descartado: no se ha guardado nada.", "Test descartat: no s'ha desat res.", "Proba baztertuta: ez da ezer gorde.", "Test descartado: non se gardou nada.", "Test verworfen – nichts gespeichert.", "Test supprimé : rien n'a été enregistré."],
+  "LEFT": ["IZQUIERDA", "ESQUERRA", "EZKERRA", "ESQUERDA", "LINKS", "GAUCHE"],
+  "RIGHT": ["DERECHA", "DRETA", "ESKUINA", "DEREITA", "RECHTS", "DROITE"],
   "SWITCH HANDS": ["CAMBIO DE MANO", "CANVI DE MÀ", "ESKU ALDAKETA", "CAMBIO DE MAN", "HANDWECHSEL", "CHANGEMENT DE MAIN"],
   "Now the right hand.": ["Ahora la mano derecha.", "Ara la mà dreta.", "Orain eskuineko eskua.", "Agora a man dereita.", "Jetzt die rechte Hand.", "Maintenant la main droite."],
   "Now the left hand.": ["Ahora la mano izquierda.", "Ara la mà esquerra.", "Orain ezkerreko eskua.", "Agora a man esquerda.", "Jetzt die linke Hand.", "Maintenant la main gauche."],

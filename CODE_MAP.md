@@ -25,7 +25,7 @@ Sections are marked `/* ================= name ================= */`, in this or
 
 | Section | Main functions | Notes |
 | --- | --- | --- |
-| helpers | `$`, `$$`, `toast`, `fmt`, `todayStr`, `dayNum`, `addDays` | Shared helpers and dates. |
+| helpers | `$`, `$$`, `confirmTap`, `toast`, `fmt`, `todayStr`, `dayNum`, `addDays` | Shared helpers and dates. `confirmTap` is the tap-again confirmation. |
 | storage | `load`, `save`, `readProfileData`, `writeProfileData` | `DB` is the active profile's data. Force traces are stored under their own keys. |
 | profiles | `switchProfile`, `renderProfiles` | Clinic mode, up to 300 profiles. |
 | move data between profiles | `initMove`, `moveSelected`, `mergeSelected` | |
@@ -33,8 +33,8 @@ Sections are marked `/* ================= name ================= */`, in this or
 | test definitions | `TESTS`, `PROGRAMS`, `getParams`, `activeInjury` | `TESTS` entries carry per-test flags (`oneHand`, `hidden`). |
 | single-finger isolation and wall-anchor setups | `curGrip`, `fingerDeficit`, `renderIsoNote` | The finger and wall setup are part of the grip key, so results never mix. |
 | live data, Bluetooth, demo simulator, sound & wake lock | `ingest`, `connectBt`, `startDemo`, `beep` | Progressor API and Demo mode. |
-| test engine | `buildPlan`, `startTest`, `enterPhase`, `nextPhase` | A test is a plan of phases (`prep`, `work`, `rest`). Both on a one-hand test runs the hands in turn. |
-| analysis | `analyse`, `finishTest` | Turns a run into a saved session. |
+| test engine | `buildPlan`, `startTest`, `enterPhase`, `nextPhase` | A test is a plan of phases (`prep`, `work`, `rest`). Both on a one-hand test runs the hands in turn, with the hand shown on the phase banner. |
+| analysis | `analyse`, `finishTest` | Turns a run into a saved session; `finishTest(true, true)` is Stop & discard. |
 | charts, session display, history, export / import | `drawChart`, `showSession`, `refreshHistory`, `exportJson`, `importJson` | |
 | train screen: test picker, injury warnings, rehab max | `renderTestPicker`, `updateWarn`, `riskyTest(h)`, `rehabMaxOn(h)` | Safeguards take the hand being tested. |
 | injuries, taping | `SCHOFFL`, `fullClimbOK`, `renderTaping` | Schöffl & Schöffl 2006 timeline. |
@@ -54,6 +54,7 @@ Sections are marked `/* ================= name ================= */`, in this or
 
 - **Fix what is already there instead of adding on top.** Extend the function or data that owns the idea; no parallel helper, no second list of the same thing, no element created on the fly when the markup or a renderer already has a place for it.
 - **One place per decision**, e.g. `requiredHands()` for hands, `TESTS` flags for per-test behaviour.
+- **Anything that deletes or discards asks first** through `confirmTap(btn, question, action)`: never delete on a single tap.
 - **Read the surrounding code first**: it often already does what you need.
 - **Put new code in the section it belongs to**, not at the end of the file. A new feature that fits no section gets its own section in the right place in the order above.
 - **Never rename the storage keys** (`progressor-tracker-v1…`, `progressor-tracker-profiles`, `progressor-lang`): users would lose their data.
@@ -68,7 +69,7 @@ python3 tests/run_tests.py --update   # accept an intended visible change
 ```
 
 - **Snapshots** (`tests/snapshots.json`): the text of every screen in all 8 languages, with `tests/fixture.json` data and a fixed clock. Any change shows as a diff; a refactor must leave them identical.
-- **Flows**: level popup, Both hands (with and without injury, stopped half-way), weight and Kilter forms, warm-up stop and continue. Any JavaScript error fails the run.
+- **Flows**: level popup, Both hands (with and without injury, stopped half-way), Stop & discard and delete confirmations, weight and Kilter forms, warm-up stop and continue. Any JavaScript error fails the run.
 - `tests/make_fixture.py` rebuilds the fixture by driving the app in Demo mode (then run with `--update`).
 - Add a flow to `run_tests.py` for every bug fixed or feature added.
 

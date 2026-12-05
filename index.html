@@ -293,6 +293,7 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
             <button id="btnPause" style="flex:1">⏸ Pause</button>
             <button id="btnSkip" style="flex:1">Skip phase</button>
             <button id="btnStop" class="danger" style="flex:1">Stop & save</button>
+            <button id="btnDiscard" style="flex:1">Stop & discard</button>
           </div>
         </div>
       </div>
@@ -591,8 +592,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="translations.js?v=7226a38dcd6f"></script>
-<script src="i18n.js?v=7226a38dcd6f"></script>
+<script src="translations.js?v=fb3da364c1a1"></script>
+<script src="i18n.js?v=fb3da364c1a1"></script>
 <script>
 /* ================= helpers ================= */
 const $ = s => document.querySelector(s);
@@ -602,6 +603,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const fmt = (v, d = 1) => (v == null || !isFinite(v)) ? '—' : (+v).toFixed(d);
 const HAND = { L: 'Left', R: 'Right', B: 'Both' };
 let toastTimer;
+// Anything that deletes or discards asks first: the first tap turns the button into the question, a second tap within 4 s does it.
+function confirmTap(btn, ask, action) {
+  if (btn.dataset.armed) { clearTimeout(btn._disarm); btn._restore(); action(); return; }
+  const label = btn.textContent, wasDanger = btn.classList.contains('danger');
+  btn._restore = () => { delete btn.dataset.armed; btn.textContent = label; btn.classList.toggle('danger', wasDanger); };
+  btn.dataset.armed = '1'; btn.textContent = ask; btn.classList.add('danger');
+  btn._disarm = setTimeout(() => { if (btn.isConnected) btn._restore(); }, 4000);
+}
 function toast(msg, ms = 2800) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), ms); }
 function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
 
@@ -765,12 +774,11 @@ function initProfiles() {
     const sw = e.target.closest('[data-pswitch]'), mg = e.target.closest('[data-pmanage]'), del = e.target.closest('[data-pdel]');
     if (sw) switchProfile(sw.dataset.pswitch);
     if (mg) { $('#profileMenu').classList.add('hidden'); switchView('settings'); setTimeout(() => $('#profileList').scrollIntoView({ behavior: 'smooth', block: 'center' }), 60); }
-    if (del) {
-      if (!del.dataset.armed) { del.dataset.armed = '1'; del.textContent = 'Delete all its data?'; del.classList.add('danger'); setTimeout(() => { if (del.isConnected) { delete del.dataset.armed; del.textContent = 'Delete'; del.classList.remove('danger'); } }, 4000); return; }
+    if (del) confirmTap(del, 'Delete all its data?', () => {
       const id = del.dataset.pdel; PROFILES.list = PROFILES.list.filter(x => x.id !== id); saveProfiles();
       try { removeProfileData(id); } catch (err) { }
       renderProfiles(); toast('Profile deleted');
-    }
+    });
   };
   $('#profileMenu').addEventListener('click', onClick); $('#profileList').addEventListener('click', onClick);
   $('#profileList').addEventListener('change', e => {
@@ -806,7 +814,9 @@ function selSessions() { return $$('[data-sel="sessions"]:checked').map(i => DB.
 function canMerge() { const l = selSessions(); return l.length >= 2 && l.every(x => x.type === 'warmup' || x.type === 'free') && new Set(l.map(x => x.type)).size === 1; }
 function mergeSelected(btn) {
   const l = selSessions(); if (l.length < 2 || !canMerge()) return;
-  if (!btn.dataset.armed) { btn.dataset.armed = '1'; btn.textContent = `Merge ${l.length} into one? Tap again`; btn.classList.add('danger'); setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = '🔗 Merge'; btn.classList.remove('danger'); } }, 4000); return; }
+  confirmTap(btn, `Merge ${l.length} into one? Tap again`, () => mergeSessions(l));
+}
+function mergeSessions(l) {
   const base = JSON.parse(JSON.stringify(l[0])); let off = 0, repN = 0;
   base.trace = []; base.bands = []; base.reps = [];
   l.forEach((x, i) => {
@@ -831,7 +841,9 @@ function mergeSelected(btn) {
 }
 function deleteSelected(kind, btn) {
   const ids = new Set($$(`[data-sel="${kind}"]:checked`).map(i => i.value)); if (!ids.size) return;
-  if (!btn.dataset.armed) { btn.dataset.armed = '1'; btn.textContent = `Delete ${ids.size}? Tap again`; btn.classList.add('danger'); setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = '🗑 Delete'; btn.classList.remove('danger'); } }, 4000); return; }
+  confirmTap(btn, `Delete ${ids.size}? Tap again`, () => deleteByIds(kind, ids));
+}
+function deleteByIds(kind, ids) {
   if (kind === 'sessions') {
     DB.sessions = DB.sessions.filter(x => !ids.has(x.id));
     if (lastResultId && ids.has(lastResultId)) $('#resultCard').classList.add('hidden');
@@ -1323,7 +1335,7 @@ function buildPlan(type, p) {
 }
 let pendingResume = null, lastStoppedWU = null;
 const switchPhase = (hand, type) => ({ kind: 'rest', dur: type === 'max' ? 60 : 120, label: 'SWITCH HANDS', sub: (hand === 'R' ? 'Now the right hand.' : 'Now the left hand.') + ' Tare with the cord slack, chalk up, take your test grip.' });
-// run = { hand, queue, switching }: set when a Both test moves on to its next hand
+// run = { hand, queue, switching }: set when a Both test moves on to its next hand. T.both: the hand on screen is one of two
 function startTest(run = {}) {
   if (bt.busy) { setTimeout(() => startTest(run), 600); return; }
   if (S.mode === 'none') { toast('Connect your Progressor (or use Demo mode) first.'); return; }
@@ -1331,6 +1343,7 @@ function startTest(run = {}) {
   if (res) { DB.settings.test = res.type; $('#hand').value = res.hand; }
   const type = DB.settings.test;
   let hand = run.hand || $('#hand').value, queue = run.queue || [];
+  const both = !res && $('#hand').value === 'B' && !!TESTS[type].oneHand;
   if (!res && hand === 'B' && TESTS[type].oneHand) [hand, ...queue] = requiredHands({ type, hands: 'B', date: todayStr() });
   const rmax = type === 'max' && rehabMaxOn(hand);
   const p = res ? Object.assign({}, res.params) : type === 'program' ? progPlanParams($('#hand').value) : type === 'warmup' ? warmupParams($('#hand').value) : rmax ? Object.assign({}, RMAX) : getParams(type);
@@ -1346,7 +1359,7 @@ function startTest(run = {}) {
   if (ZONE(type) && p.target) alarms.push(p.target * (1 + p.tol / 100) * 1.1);
   T = {
     type, p, plan: res ? res.plan : (run.switching ? [switchPhase(hand, type)] : []).concat(buildPlan(type, p)), idx: 0, queue, phaseStart: now(), t0: now(), trace: [], reps: [], bands: [], resumedFrom: res ? res.from : null,
-    hand, grip: curGrip(), setup: $('#setup').value, finger: $('#isoFinger').value || null, edge: +$('#edge').value || null, notes: $('#notes').value.trim(),
+    hand, both, firstHand: !run.switching, grip: curGrip(), setup: $('#setup').value, finger: $('#isoFinger').value || null, edge: +$('#edge').value || null, notes: $('#notes').value.trim(),
     bw: +DB.settings.bw || null, lastBeep: null, forceEnd: false, above: false, belowSince: null,
     injury: inj && hand === inj.hand ? inj.id : null, alarmKg: alarms.length ? Math.min(...alarms) : null, overAlarm: false,
     alarmLimit, adjustments: [], startTarget: p.target, painMax: null, painStop: false, lowReps: 0, rehabMax: rmax, fastWarns: 0
@@ -1380,9 +1393,10 @@ function enterPhase(i) {
 function tickTest() {
   if (!T) return;
   const ph = T.plan[T.idx];
+  const withHand = l => T.both ? HAND[T.hand].toUpperCase() + ' · ' + l : l;
   if (T.paused) {
     const box = $('#phase'); box.classList.remove('hidden', 'work', 'rest'); box.classList.add('prep');
-    $('#phaseLabel').textContent = 'PAUSED'; $('#phaseCount').textContent = '⏸';
+    $('#phaseLabel').textContent = withHand('PAUSED'); $('#phaseCount').textContent = '⏸';
     $('#phaseRep').textContent = 'Chalk up, re-tape, breathe. Press Resume when ready' + (ph.kind === 'work' ? ' (this rep restarts after a 3 s countdown).' : '.');
     return;
   }
@@ -1415,7 +1429,7 @@ function tickTest() {
   else if (ZONE(T.type)) { label = 'HOLD ' + T.p.target + ' kg'; count = Math.ceil(left); rep = 'Rep ' + ph.repInSet + ' of ' + T.p.reps + (T.p.sets > 1 ? ' · set ' + ph.set + ' of ' + T.p.sets : '') + ' · zone ' + fmt(T.p.target * (1 - T.p.tol / 100)) + '–' + fmt(T.p.target * (1 + T.p.tol / 100)) + ' kg'; }
   else if (T.rehabMax) { label = el < RMAX.ramp ? 'BUILD UP SLOWLY' : 'HOLD · STEADY'; count = Math.ceil(left); rep = 'Attempt ' + ph.rep + ' of ' + nWork + ' · tap pain/discomfort 3+ to stop'; }
   else { label = T.type === 'repeaters' ? 'PULL' : 'PULL HARD'; count = Math.ceil(left); rep = 'Rep ' + ph.rep + ' of ' + nWork; }
-  $('#phaseLabel').textContent = label; $('#phaseCount').textContent = count; $('#phaseRep').textContent = rep;
+  $('#phaseLabel').textContent = ph.label ? label : withHand(label); $('#phaseCount').textContent = count; $('#phaseRep').textContent = rep;
 }
 function nextPhase() {
   const ph = T.plan[T.idx];
@@ -1596,7 +1610,8 @@ function resumeInfo(sess) {
   const works = sess.remaining.filter(x => x.kind === 'work').length;
   return { works, label: works ? works + ' pull' + (works > 1 ? 's' : '') + ' left' : 'only the rest before testing left' };
 }
-function finishTest(stopped) {
+// discard: stop without saving anything
+function finishTest(stopped, discard = false) {
   if (!T) return;
   const ph = T.plan[T.idx];
   if (ph && ph.kind === 'work') closeRep(ph);
@@ -1609,6 +1624,12 @@ function finishTest(stopped) {
   $('#btnStart').classList.remove('hidden'); $('#runBtns').classList.add('hidden');
   $$('#testPicker button, #testParams input, #hand, #grip, #edge, #isoFinger, #setup').forEach(el => el.disabled = false);
   renderRehabMax();
+  if (discard) {
+    const left = done.both && !done.firstHand ? done.hand : null; // the first hand of a Both run is already saved
+    if (left) { $('#hand').value = DB.settings.hand = left; save(); renderIsoNote(); updateWarn(); }
+    toast('Test discarded – nothing saved.' + (left === 'R' ? ' Right hand still to do: start the test again when you are ready.' : left === 'L' ? ' Left hand still to do: start the test again when you are ready.' : ''), 5000);
+    return;
+  }
   const res = analyse(done);
   if (!res) {
     if (remaining && remaining.length) {
@@ -2342,8 +2363,7 @@ function initWeight() {
       updateWDateHint(); $('#wKg').focus(); $('#wDate').scrollIntoView({ behavior: 'smooth', block: 'center' }); return;
     }
     const b = e.target.closest('[data-wdel]'); if (!b) return;
-    if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Sure?'; b.classList.add('danger'); return; }
-    DB.weights = DB.weights.filter(w => w.id !== b.dataset.wdel); syncBw(); save(); refreshWeight(); renderWeighBanner();
+    confirmTap(b, 'Sure?', () => { DB.weights = DB.weights.filter(w => w.id !== b.dataset.wdel); syncBw(); save(); refreshWeight(); renderWeighBanner(); });
   });
   $('#wRecover').addEventListener('click', e => {
     const a = e.target.closest('[data-lostadd]'), d = e.target.closest('[data-lostdis]');
@@ -2527,10 +2547,7 @@ function initSkills() {
       $('#kFormTitle').textContent = 'Edit climb'; $('#btnSaveClimb').textContent = 'Update climb'; $('#btnCancelEdit').classList.remove('hidden');
       $('#kFormTitle').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-    if (del) {
-      if (!del.dataset.armed) { del.dataset.armed = '1'; del.textContent = 'Sure?'; del.classList.add('danger'); return; }
-      DB.climbs = DB.climbs.filter(x => x.id !== del.dataset.kdel); save(); refreshSkills();
-    }
+    if (del) confirmTap(del, 'Sure?', () => { DB.climbs = DB.climbs.filter(x => x.id !== del.dataset.kdel); save(); refreshSkills(); toast('Deleted 1'); });
   });
   $('#btnImportKilter').onclick = () => $('#fileKilter').click();
   $('#fileKilter').onchange = e => { if (e.target.files[0]) importKilter(e.target.files[0]); e.target.value = ''; };
@@ -2584,10 +2601,7 @@ function initOutdoor() {
       $('#oName').value = c.name || ''; $('#oCrag').value = c.crag || ''; $('#oTries').value = c.tries || 1;
       $('#oFormTitle').textContent = 'Edit climb'; $('#btnSaveOutdoor').textContent = 'Update climb'; $('#btnCancelOutdoor').classList.remove('hidden');
       $('#oFormTitle').scrollIntoView({ behavior: 'smooth', block: 'center' });
-    } else if (del) {
-      if (del.dataset.armed) { DB.outdoor = DB.outdoor.filter(x => x.id !== del.dataset.odel); save(); refreshOutdoor(); toast('Deleted 1'); }
-      else { del.dataset.armed = '1'; del.textContent = 'Sure?'; del.classList.add('danger'); setTimeout(() => { if (del.isConnected) { delete del.dataset.armed; del.textContent = 'Delete'; del.classList.remove('danger'); } }, 3000); }
-    }
+    } else if (del) confirmTap(del, 'Sure?', () => { DB.outdoor = DB.outdoor.filter(x => x.id !== del.dataset.odel); save(); refreshOutdoor(); toast('Deleted 1'); });
   };
 }
 function refreshOutdoor() {
@@ -3404,11 +3418,9 @@ function init() {
     if (t.dataset.injAct) DB.settings.activeInjury = id;
     if (t.dataset.injHeal) { i.healed = new Date().toISOString().slice(0, 10); if (DB.settings.activeInjury === id) DB.settings.activeInjury = null; }
     if (t.dataset.injReopen) { i.healed = null; DB.settings.activeInjury = id; }
-    if (t.dataset.injDel) {
-      if (!t.dataset.armed) { t.dataset.armed = '1'; t.textContent = 'Sure?'; t.classList.add('danger'); return; }
-      DB.injuries = DB.injuries.filter(x => x.id !== id); if (DB.settings.activeInjury === id) DB.settings.activeInjury = null;
-    }
-    save(); renderInjuries(); refreshHistory();
+    const apply = () => { save(); renderInjuries(); refreshHistory(); };
+    if (t.dataset.injDel) { confirmTap(t, 'Sure?', () => { DB.injuries = DB.injuries.filter(x => x.id !== id); if (DB.settings.activeInjury === id) DB.settings.activeInjury = null; apply(); }); return; }
+    apply();
   });
   $('#injList').addEventListener('change', e => {
     const el = e.target.closest('[data-inj-limit]'); if (!el) return;
@@ -3416,9 +3428,10 @@ function init() {
     i.limit = +el.value || null; save(); renderBanner(); updateWarn(); toast(i.limit ? 'Load limit ' + i.limit + ' kg' : 'Load limit removed');
   });
   $('#btnStop').onclick = () => finishTest(true);
+  $('#btnDiscard').onclick = e => confirmTap(e.currentTarget, 'Discard this test?', () => finishTest(true, true));
   $('#btnSkip').onclick = () => { if (T && !T.paused) T.forceEnd = true; };
   $('#btnPause').onclick = togglePause;
-  $('#btnDeleteResult').onclick = () => { if (lastResultId) { deleteSession(lastResultId); toast('Result deleted'); } };
+  $('#btnDeleteResult').onclick = e => { if (lastResultId) confirmTap(e.currentTarget, 'Sure?', () => { deleteSession(lastResultId); toast('Result deleted'); }); };
   $('#btnCloseDetail').onclick = () => $('#detailCard').classList.add('hidden');
   const hold = $('#btnHold');
   hold.addEventListener('pointerdown', e => { sim.hold = true; hold.setPointerCapture(e.pointerId); });
@@ -3451,7 +3464,7 @@ function init() {
   $('#histTable').addEventListener('click', e => {
     const v = e.target.closest('[data-view-id]'), d = e.target.closest('[data-del-id]');
     if (v) { const s = DB.sessions.find(x => x.id === v.dataset.viewId); if (s) showSession(s, 'detail'); }
-    if (d) { if (d.dataset.armed) { deleteSession(d.dataset.delId); toast('Result deleted'); } else { d.dataset.armed = '1'; d.textContent = 'Sure?'; d.classList.add('danger'); setTimeout(() => { if (d.isConnected) { delete d.dataset.armed; d.textContent = 'Delete'; d.classList.remove('danger'); } }, 3000); } }
+    if (d) confirmTap(d, 'Sure?', () => { deleteSession(d.dataset.delId); toast('Result deleted'); });
   });
   $('#btnExportCsv').onclick = exportCsv;
   $('#btnExportJson').onclick = exportJson;
@@ -3459,11 +3472,7 @@ function init() {
   $('#btnImport').onclick = () => $('#fileImport').click();
   $('#fileImport').onchange = e => { if (e.target.files[0]) importJson(e.target.files[0]); e.target.value = ''; };
   const clr = $('#btnClear');
-  clr.onclick = () => {
-    if (!clr.dataset.armed) { clr.dataset.armed = '1'; clr.textContent = 'Tap again to delete everything'; clr.classList.add('danger'); setTimeout(() => { delete clr.dataset.armed; clr.textContent = 'Delete all data'; clr.classList.remove('danger'); }, 4000); return; }
-    DB.sessions = []; save(); refreshHistory(); toast('All results deleted');
-    delete clr.dataset.armed; clr.textContent = 'Delete all data'; clr.classList.remove('danger');
-  };
+  clr.onclick = () => confirmTap(clr, 'Tap again to delete everything', () => { DB.sessions = []; save(); refreshHistory(); toast('All results deleted'); });
   window.addEventListener('resize', () => {
     if (!$('#view-history').classList.contains('hidden')) refreshHistory();
     if (!$('#view-weight').classList.contains('hidden')) refreshWeight();
@@ -3499,7 +3508,7 @@ function init() {
 
 /* ================= update check ================= */
 // GitHub Pages and the browser may serve an old copy for a while. BUILD is set by tools/stamp_build.py before each commit.
-const BUILD = '7226a38dcd6f';
+const BUILD = 'fb3da364c1a1';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
