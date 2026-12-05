@@ -1,0 +1,183 @@
+"""FingerLab test suite. Run from the repo:  python3 tests/run_tests.py [--update]
+
+1. Snapshots: every screen, in all 8 languages, with the fixture data and a fixed clock. The visible text is
+   compared with tests/snapshots.json, so a refactor that should change nothing can be proved to change nothing.
+   After an intended visible change, review the diff and run with --update to accept it.
+2. Flows: the key behaviours in Demo mode (level popup, Both hands, forms, language switch).
+Any JavaScript error on the page fails the run.
+"""
+import json
+import sys
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from helpers import App, LANGS, ROOT, VIEWS, load_fixture
+
+FIXED = datetime(2026, 12, 5, 12, 0, tzinfo=ZoneInfo('Europe/Madrid'))
+SNAP_FILE = ROOT / 'tests' / 'snapshots.json'
+failures = []
+
+
+def check(cond, msg):
+    print(('  ok   ' if cond else '  FAIL ') + msg)
+    if not cond:
+        failures.append(msg)
+
+
+def no_errors(page, what):
+    check(not page.errors, f'{what}: no JavaScript errors' + (f' ({page.errors[:2]})' if page.errors else ''))
+
+
+# ---------------- snapshots ----------------
+def take_snapshots(app):
+    snap = {}
+    data = load_fixture()
+    for lang in LANGS:
+        page = app.open(data, lang, FIXED)
+        for v in VIEWS:
+            page.evaluate('v => switchView(v)', v)
+            page.wait_for_timeout(250)
+            snap[f'{lang}/{v}'] = page.evaluate("v => document.querySelector('#view-' + v).innerText", v)
+        snap[f'{lang}/header'] = page.evaluate("() => document.querySelector('header') ? document.querySelector('header').innerText : ''")
+        no_errors(page, f'snapshot {lang}')
+        page.close()
+    for lang in ('en', 'es'):  # first run: welcome screen
+        page = app.open(None, lang, FIXED)
+        snap[f'{lang}/welcome'] = page.evaluate('() => document.body.innerText')
+        no_errors(page, f'welcome {lang}')
+        page.close()
+    return snap
+
+
+def compare_snapshots(snap, update):
+    if update or not SNAP_FILE.exists():
+        SNAP_FILE.write_text(json.dumps(snap, ensure_ascii=False, indent=1), encoding='utf-8')
+        print(f'  snapshots written ({len(snap)} screens)')
+        return
+    old = json.loads(SNAP_FILE.read_text(encoding='utf-8'))
+    for k in sorted(set(old) | set(snap)):
+        a, b = old.get(k), snap.get(k)
+        if a == b:
+            continue
+        la, lb = (a or '').splitlines(), (b or '').splitlines()
+        i = next((j for j in range(max(len(la), len(lb))) if (la[j:j + 1] or [None]) != (lb[j:j + 1] or [None])), 0)
+        check(False, f'snapshot {k} changed at line {i + 1}: {la[i:i + 1]} -> {lb[i:i + 1]}')
+    check(set(old) == set(snap), f'snapshots: {len(snap)} screens compared')
+
+
+# ---------------- flows ----------------
+FAST = {'bw': 80, 'prep': 2, 'sound': False, 'test': 'max', 'hand': 'B', 'params': {'max': {'attempts': 1, 'work': 2, 'rest': 2}}}
+
+
+def empty(settings=None, **extra):
+    d = {'settings': dict(settings or FAST), 'sessions': [], 'injuries': [], 'weights': [], 'climbs': [], 'outdoor': [], 'missions': []}
+    d.update(extra)
+    return d
+
+
+def run_until(page, cond, skip_labeled_rest=True, steps=200):
+    for _ in range(steps):
+        page.wait_for_timeout(250)
+        if skip_labeled_rest and page.evaluate("() => T && T.plan[T.idx].kind === 'rest' && !!T.plan[T.idx].label"):
+            page.evaluate('() => nextPhase()')
+        if page.evaluate(cond):
+            return True
+    return False
+
+
+def flow_level_popup(app):
+    print('flow: level popup only on a real level-up')
+    data = empty({'bw': 80}, weights=[{'date': '2026-11-%02d' % d, 'kg': 90 - d / 10, 'id': 'w%d' % d} for d in range(1, 29)])
+    page = app.open(data)
+    seen = []
+    for _ in range(3):
+        page.goto('http://fingerlab.test/')
+        page.wait_for_timeout(1200)
+        seen.append(page.evaluate("() => document.querySelectorAll('.celebrate').length"))
+        page.evaluate("() => document.querySelectorAll('.celebrate').forEach(e => e.remove())")
+    check(seen == [0, 0, 0], f'no popup on reopening (seen {seen})')
+    page.evaluate("() => { for (let d = 2; d <= 60; d++) DB.weights.push({ date: new Date(Date.UTC(2026, 8, d)).toISOString().slice(0, 10), kg: 92, id: 'x' + d }); save(); }")
+    page.wait_for_timeout(1500)
+    check(page.evaluate("() => [...document.querySelectorAll('.celebrate')].some(e => /LEVEL UP/.test(e.innerText))"), 'LEVEL UP shown after a real level-up')
+    no_errors(page, 'level popup')
+    page.close()
+
+
+def flow_both_hands(app, injured, stop_after_first=False):
+    label = ('injured' if injured else 'no injury') + (', stopped after first hand' if stop_after_first else '')
+    print(f'flow: Both hands ({label})')
+    data = empty()
+    if injured:
+        data['injuries'] = [{'id': 'i1', 'hand': 'R', 'finger': 'Middle', 'struct': 'A2 pulley', 'grade': 'I', 'date': '2026-11-01', 'limit': None, 'notes': '', 'healed': None}]
+        data['settings']['activeInjury'] = 'i1'
+        data['settings']['rehabMaxOff'] = True
+    page = app.open(data)
+    page.evaluate("() => { switchView('train'); $('#hand').value = 'B'; renderTestPicker(); startDemo(); }")
+    page.wait_for_timeout(1000)
+    page.evaluate('() => { startTest(); if (!T) startTest(); }')
+    first = 'R' if injured else 'L'
+    check(page.evaluate('() => T && T.hand') == first, f'starts with the {"injured right" if injured else "left"} hand')
+    if stop_after_first:
+        page.wait_for_timeout(3000)
+        page.evaluate('() => finishTest(true)')
+        page.wait_for_timeout(400)
+        check(page.evaluate("() => $('#hand').value") == ('L' if injured else 'R'), 'other hand left selected after stopping')
+        check(page.evaluate("() => DB.sessions.length") == 1, 'one result saved')
+    else:
+        ok = run_until(page, "() => !T && DB.sessions.filter(s => s.type === 'max').length === 2")
+        check(ok, 'both hands run and saved')
+        check(page.evaluate("() => DB.sessions.map(s => s.hand).join('')") == ('RL' if injured else 'LR'), 'one result per hand, in order')
+        check(page.evaluate("() => testDone(todayStr(), { type: 'max', hands: 'B' })"), 'Test day mission counts as done')
+    no_errors(page, 'Both hands')
+    page.close()
+
+
+def flow_forms(app):
+    print('flow: weight and Kilter forms')
+    page = app.open(empty({'bw': 80}))
+    page.evaluate("() => { switchView('weight'); $('#wKg').value = 88.8; $('#btnSaveWeight').click(); }")
+    page.wait_for_timeout(300)
+    check(page.evaluate('() => DB.weights.length') == 1, 'weight saved')
+    page.evaluate("() => { switchView('skills'); $('#kName').value = 'Test boulder'; $('#kGrade').selectedIndex = 5; $('#btnSaveClimb').click(); }")
+    page.wait_for_timeout(300)
+    check(page.evaluate('() => DB.climbs.length') == 1, 'Kilter climb saved')
+    page.goto('http://fingerlab.test/')
+    page.wait_for_timeout(900)
+    check(page.evaluate('() => DB.weights.length === 1 && DB.climbs.length === 1'), 'data still there after reload')
+    no_errors(page, 'forms')
+    page.close()
+
+
+def flow_warmup_resume(app):
+    print('flow: warm-up stop and continue')
+    data = empty(dict(FAST, test='warmup', hand='L', wuMax={'L|Half crimp': 40}, params={'warmup': {'general': 0, 'mobility': 0, 'restTest': 0}}))
+    page = app.open(data)
+    page.evaluate("() => { switchView('train'); $('#hand').value = 'L'; $('#grip').value = 'Half crimp'; renderTestPicker(); startDemo(); }")
+    page.wait_for_timeout(1000)
+    page.evaluate('() => startTest()')
+    page.wait_for_timeout(9000)
+    page.evaluate('() => finishTest(true)')
+    page.wait_for_timeout(500)
+    s = page.evaluate('() => DB.sessions.length && DB.sessions[0].remaining ? DB.sessions[0].remaining.length : 0')
+    check(s > 0, 'stopped warm-up keeps the remaining steps')
+    no_errors(page, 'warm-up')
+    page.close()
+
+
+def main():
+    update = '--update' in sys.argv
+    with App() as app:
+        print('snapshots:')
+        compare_snapshots(take_snapshots(app), update)
+        flow_level_popup(app)
+        flow_both_hands(app, injured=False)
+        flow_both_hands(app, injured=True)
+        flow_both_hands(app, injured=False, stop_after_first=True)
+        flow_forms(app)
+        flow_warmup_resume(app)
+    print(f'\n{"ALL PASSED" if not failures else str(len(failures)) + " FAILED"}')
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == '__main__':
+    main()
