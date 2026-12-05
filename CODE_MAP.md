@@ -1,0 +1,79 @@
+# FingerLab code map
+
+Where everything lives, and how to change it without making a mess. The user-facing description is in `README.md`.
+
+## Files
+
+| File | What it holds |
+| --- | --- |
+| `index.html` | The whole app: markup, CSS (`<style>` at the top) and the app script (one `<script>` at the bottom, in sections). |
+| `translations.js` | `I18N_DICT`: one line per English string → `[es, ca, eu, gl, de, fr]`. |
+| `i18n.js` | The translation engine (translates the rendered English text on the fly), the language list and the Valencian rules (derived from Catalan). |
+| `manifest.webmanifest`, `assets/` | Install-as-app data and icons. |
+| `tests/` | Browser tests (Playwright, Python). See **Tests**. |
+| `tools/stamp_build.py` | Sets the build id before each commit. See **Releasing**. |
+
+Scripts load in this order: `translations.js`, `i18n.js`, then the app script. They share globals (plain scripts, no modules).
+
+## Screens (markup in `index.html`)
+
+`#view-train` (tests, rehab, missions) · `#view-history` · `#view-weight` · `#view-skills` (Kilter and outdoor logs) · `#view-trophies` (game, test calendar) · `#view-taping` · `#view-settings`. `switchView(name)` shows one.
+
+## App script, section by section
+
+Sections are marked `/* ================= name ================= */`, in this order:
+
+| Section | Main functions | Notes |
+| --- | --- | --- |
+| helpers | `$`, `$$`, `toast`, `fmt`, `todayStr`, `dayNum`, `addDays` | Shared helpers and dates. |
+| storage | `load`, `save`, `readProfileData`, `writeProfileData` | `DB` is the active profile's data. Force traces are stored under their own keys. |
+| profiles | `switchProfile`, `renderProfiles` | Clinic mode, up to 300 profiles. |
+| move data between profiles | `initMove`, `moveSelected`, `mergeSelected` | |
+| sections the user can switch on/off | `applyModules`, `MOD(k)` | Game, weight, Kilter, outdoor, taping. |
+| test definitions | `TESTS`, `PROGRAMS`, `getParams`, `activeInjury` | `TESTS` entries carry per-test flags (`oneHand`, `hidden`). |
+| single-finger isolation and wall-anchor setups | `curGrip`, `fingerDeficit`, `renderIsoNote` | The finger and wall setup are part of the grip key, so results never mix. |
+| live data, Bluetooth, demo simulator, sound & wake lock | `ingest`, `connectBt`, `startDemo`, `beep` | Progressor API and Demo mode. |
+| test engine | `buildPlan`, `startTest`, `enterPhase`, `nextPhase` | A test is a plan of phases (`prep`, `work`, `rest`). Both on a one-hand test runs the hands in turn. |
+| analysis | `analyse`, `finishTest` | Turns a run into a saved session. |
+| charts, session display, history, export / import | `drawChart`, `showSession`, `refreshHistory`, `exportJson`, `importJson` | |
+| train screen: test picker, injury warnings, rehab max | `renderTestPicker`, `updateWarn`, `riskyTest(h)`, `rehabMaxOn(h)` | Safeguards take the hand being tested. |
+| injuries, taping | `SCHOFFL`, `fullClimbOK`, `renderTaping` | Schöffl & Schöffl 2006 timeline. |
+| weight | `refreshWeight`, `initWeight` | |
+| Kilter log and skill hexagon | `refreshSkills`, `importKilter`, `GRADES` | |
+| outdoor climbing log | `refreshOutdoor`, `initOutdoor` | |
+| push missions | `renderMissions`, `missionFor`, `EXERCISES`, `LADDER` | Daily missions and the handstand road. |
+| test calendar | `testsOn`, `requiredHands`, `testDone` | `requiredHands()` alone decides which hands a test needs. |
+| game layer, game: quests, player card, trophies | `gameState`, `runGame`, `celebrate`, `initGame` | XP, levels, badges, ranks, popups. |
+| ambient music | `musicPlay`, `musicSync` | Original 8-bit tunes (Web Audio). |
+| language picker and welcome screen | `initLangPicker`, `showWelcome` | |
+| app shell: views and init | `switchView`, `init` | Wires the buttons and forms. |
+| update check | `BUILD`, `checkUpdate` | Shows "New version available". |
+| start-up | | Runs once on load, in this order. |
+
+## Rules for changes
+
+- **Fix what is already there instead of adding on top.** Extend the function or data that owns the idea; no parallel helper, no second list of the same thing, no element created on the fly when the markup or a renderer already has a place for it.
+- **One place per decision**, e.g. `requiredHands()` for hands, `TESTS` flags for per-test behaviour.
+- **Read the surrounding code first**: it often already does what you need.
+- **Put new code in the section it belongs to**, not at the end of the file. A new feature that fits no section gets its own section in the right place in the order above.
+- **Never rename the storage keys** (`progressor-tracker-v1…`, `progressor-tracker-profiles`, `progressor-lang`): users would lose their data.
+- **New UI text** is written in English in the code, and gets a line in `translations.js` with all six languages.
+
+## Tests
+
+```
+pip install playwright && python3 -m playwright install chromium   # once
+python3 tests/run_tests.py            # about 1–2 minutes
+python3 tests/run_tests.py --update   # accept an intended visible change
+```
+
+- **Snapshots** (`tests/snapshots.json`): the text of every screen in all 8 languages, with `tests/fixture.json` data and a fixed clock. Any change shows as a diff; a refactor must leave them identical.
+- **Flows**: level popup, Both hands (with and without injury, stopped half-way), weight and Kilter forms, warm-up stop and continue. Any JavaScript error fails the run.
+- `tests/make_fixture.py` rebuilds the fixture by driving the app in Demo mode (then run with `--update`).
+- Add a flow to `run_tests.py` for every bug fixed or feature added.
+
+## Releasing
+
+1. `python3 tests/run_tests.py` passes.
+2. `python3 tools/stamp_build.py` (new `BUILD`, and `?v=` on the script tags so browsers fetch the new files).
+3. Commit, then Push origin in GitHub Desktop. GitHub Pages updates in 1–2 minutes, and open apps show "New version available".
