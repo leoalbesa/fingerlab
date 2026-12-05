@@ -591,8 +591,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="translations.js?v=5be44a94b37d"></script>
-<script src="i18n.js?v=5be44a94b37d"></script>
+<script src="translations.js?v=7226a38dcd6f"></script>
+<script src="i18n.js?v=7226a38dcd6f"></script>
 <script>
 /* ================= helpers ================= */
 const $ = s => document.querySelector(s);
@@ -604,6 +604,14 @@ const HAND = { L: 'Left', R: 'Right', B: 'Both' };
 let toastTimer;
 function toast(msg, ms = 2800) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), ms); }
 function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+
+function todayStr(d = new Date()) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+const dayNum = ds => Math.round(Date.parse(ds + 'T12:00:00') / 864e5);
+const fmtDay = ds => new Date(ds + 'T12:00:00').toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
+const signed = (v, d = 1) => v == null || !isFinite(v) ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + fmt(Math.abs(v), d);
+function dateTicks(xMin, xMax, n = 5) { const t = []; for (let i = 0; i <= n; i++) { const x = xMin + (xMax - xMin) * i / n; t.push([x, new Date(x).toLocaleDateString('en-US', { day: 'numeric', month: 'short' })]); } return t; }
+
+function addDays(ds, n) { return todayStr(new Date(Date.parse(ds + 'T12:00:00') + n * 864e5)); }
 
 /* ================= storage ================= */
 const PKEY = 'progressor-tracker-profiles';
@@ -729,6 +737,211 @@ function save() {
   if (typeof renderIsoNote === 'function') try { renderIsoNote(); } catch (e) { }
 }
 
+/* ================= profiles ================= */
+function switchProfile(id) {
+  if (id === PROFILES.active) return;
+  if (T) { toast('Stop the current test before switching profile.'); return; }
+  save();
+  if (S.mode === 'bt') { try { disconnect(); } catch (e) { } }
+  PROFILES.active = id; saveProfiles();
+  location.reload();
+}
+function renderProfiles() {
+  const cur = curProfile();
+  $('#btnProfile').innerHTML = `<span>${cur.emoji || '🧗'}</span><span>${esc(cur.name)}</span><span class="muted">▾</span>`;
+  $('#profileMenu').innerHTML = (PROFILES.list.length > 8 ? '<input id="pSearch" placeholder="Search profiles…" style="margin:4px 4px 6px;width:calc(100% - 8px)">' : '') + PROFILES.list.map(p => `<button data-pswitch="${p.id}" data-pname="${esc(p.name.toLowerCase())}" class="${p.id === cur.id ? 'cur' : ''}"><span>${p.emoji || '🧗'}</span><span style="flex:1">${esc(p.name)}</span>${p.id === cur.id ? '✓' : ''}</button>`).join('') +
+    `<hr><button data-pmanage="1">⚙️ Manage profiles</button>`;
+  $('#profileList').innerHTML = PROFILES.list.map(p => `<div class="prow"><span class="pe">${p.emoji || '🧗'}</span>
+    <input value="${esc(p.name)}" maxlength="24" data-prename="${p.id}">
+    ${p.id === cur.id ? '<b style="color:var(--work)">Active</b>' : `<button class="small primary" data-pswitch="${p.id}">Switch</button> <button class="small" data-pdel="${p.id}">Delete</button>`}</div>`).join('');
+}
+function initProfiles() {
+  renderProfiles();
+  document.title = 'FingerLab · ' + curProfile().name;
+  $('#btnProfile').onclick = e => { e.stopPropagation(); $('#profileMenu').classList.toggle('hidden'); const q = $('#pSearch'); if (q && !$('#profileMenu').classList.contains('hidden')) { q.value = ''; q.dispatchEvent(new Event('input')); setTimeout(() => q.focus(), 30); } };
+  $('#profileMenu').addEventListener('input', e => { if (e.target.id !== 'pSearch') return; const v = e.target.value.trim().toLowerCase(); $$('#profileMenu [data-pname]').forEach(b => b.style.display = !v || b.dataset.pname.includes(v) ? '' : 'none'); });
+  document.addEventListener('click', e => { if (!e.target.closest('#profileMenu') && !e.target.closest('#btnProfile')) $('#profileMenu').classList.add('hidden'); });
+  const onClick = e => {
+    const sw = e.target.closest('[data-pswitch]'), mg = e.target.closest('[data-pmanage]'), del = e.target.closest('[data-pdel]');
+    if (sw) switchProfile(sw.dataset.pswitch);
+    if (mg) { $('#profileMenu').classList.add('hidden'); switchView('settings'); setTimeout(() => $('#profileList').scrollIntoView({ behavior: 'smooth', block: 'center' }), 60); }
+    if (del) {
+      if (!del.dataset.armed) { del.dataset.armed = '1'; del.textContent = 'Delete all its data?'; del.classList.add('danger'); setTimeout(() => { if (del.isConnected) { delete del.dataset.armed; del.textContent = 'Delete'; del.classList.remove('danger'); } }, 4000); return; }
+      const id = del.dataset.pdel; PROFILES.list = PROFILES.list.filter(x => x.id !== id); saveProfiles();
+      try { removeProfileData(id); } catch (err) { }
+      renderProfiles(); toast('Profile deleted');
+    }
+  };
+  $('#profileMenu').addEventListener('click', onClick); $('#profileList').addEventListener('click', onClick);
+  $('#profileList').addEventListener('change', e => {
+    const i = e.target.closest('[data-prename]'); if (!i) return;
+    const p = PROFILES.list.find(x => x.id === i.dataset.prename); const v = i.value.trim();
+    if (p && v) { p.name = v; saveProfiles(); renderProfiles(); document.title = 'FingerLab · ' + curProfile().name; toast('Renamed to ' + v); } else renderProfiles();
+  });
+  $('#btnNewProfile').onclick = () => {
+    const name = $('#newPName').value.trim(); if (!name) { toast('Give the new profile a name'); $('#newPName').focus(); return; }
+    if (PROFILES.list.length >= 300) { toast('Maximum 300 profiles'); return; }
+    const id = 'p' + Date.now().toString(36);
+    PROFILES.list.push({ id, name, emoji: $('#newPEmoji').value }); saveProfiles();
+    switchProfile(id);
+  };
+}
+
+/* ================= move data between profiles ================= */
+function readProfileDB(id) { try { return readProfileData(id); } catch (e) { return null; } }
+function updateMoveBar(kind) {
+  const bar = $('#moveBar-' + kind); if (!bar) return;
+  const n = $$(`[data-sel="${kind}"]:checked`).length, others = PROFILES.list.filter(p => p.id !== PROFILES.active);
+  if (!n) { bar.classList.add('hidden'); return; }
+  bar.classList.remove('hidden');
+  const noun = kind === 'sessions' ? (n === 1 ? 'session' : 'sessions') : (n === 1 ? 'weigh-in' : 'weigh-ins');
+  bar.innerHTML = `<b>${n} ${noun} selected</b>` +
+    (kind === 'sessions' && n >= 2 ? ` <button class="small primary" data-docompare="1" ${n > 6 ? 'disabled title="Compare up to 6"' : ''}>📊 Compare</button>` : '') +
+    (kind === 'sessions' && n >= 2 && canMerge() ? ` <button class="small" data-domerge="1" title="Join them into one session">🔗 Merge</button>` : '') +
+    ` <button class="small" data-dodel="${kind}">🗑 Delete</button>` +
+    (others.length ? ` <span class="muted">·</span> move to <select data-moveto="${kind}">${others.map(p => `<option value="${p.id}">${p.emoji || '🧗'} ${esc(p.name)}</option>`).join('')}</select><button class="small" data-domove="${kind}">Move</button>` : '') +
+    ` <button class="small" data-clearsel="${kind}">Cancel</button>`;
+}
+function selSessions() { return $$('[data-sel="sessions"]:checked').map(i => DB.sessions.find(x => x.id === i.value)).filter(Boolean).sort(byDate); }
+function canMerge() { const l = selSessions(); return l.length >= 2 && l.every(x => x.type === 'warmup' || x.type === 'free') && new Set(l.map(x => x.type)).size === 1; }
+function mergeSelected(btn) {
+  const l = selSessions(); if (l.length < 2 || !canMerge()) return;
+  if (!btn.dataset.armed) { btn.dataset.armed = '1'; btn.textContent = `Merge ${l.length} into one? Tap again`; btn.classList.add('danger'); setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = '🔗 Merge'; btn.classList.remove('danger'); } }, 4000); return; }
+  const base = JSON.parse(JSON.stringify(l[0])); let off = 0, repN = 0;
+  base.trace = []; base.bands = []; base.reps = [];
+  l.forEach((x, i) => {
+    const tr = x.trace || [], last = tr.length ? tr[tr.length - 1][0] : 0;
+    tr.forEach(([t, f]) => base.trace.push([+(t + off).toFixed(2), f]));
+    (x.bands || []).forEach(([a, b]) => base.bands.push([+(a + off).toFixed(2), +(b + off).toFixed(2)]));
+    (x.reps || []).forEach(r => base.reps.push(Object.assign({}, r, { rep: ++repN })));
+    off += last + 5;
+  });
+  const lastS = l[l.length - 1];
+  base.metrics = Object.assign({}, base.metrics, {
+    peak: Math.max(...base.reps.map(r => r.peak || 0), 0), rfd: Math.max(...base.reps.map(r => r.rfd || 0), 0),
+    tut: base.reps.reduce((a, r) => a + (r.dur || 0), 0), repsDone: base.reps.length
+  });
+  if (base.type === 'free') { const act = base.trace.filter(p => p[1] > 2); base.metrics.mean = act.length ? mean(act.map(p => p[1])) : base.metrics.mean; base.metrics.dur = base.trace.length ? base.trace[base.trace.length - 1][0] : 0; }
+  base.stopped = !!lastS.stopped; if (lastS.remaining) base.remaining = lastS.remaining; else delete base.remaining;
+  base.merged = l.length; base.id = l[0].id;
+  const ids = new Set(l.map(x => x.id));
+  DB.sessions = DB.sessions.filter(x => !ids.has(x.id)); DB.sessions.push(base);
+  save(); refreshHistory(); updateMoveBar('sessions'); $('#detailCard').classList.add('hidden');
+  toast(`Merged ${l.length} sessions into one`);
+}
+function deleteSelected(kind, btn) {
+  const ids = new Set($$(`[data-sel="${kind}"]:checked`).map(i => i.value)); if (!ids.size) return;
+  if (!btn.dataset.armed) { btn.dataset.armed = '1'; btn.textContent = `Delete ${ids.size}? Tap again`; btn.classList.add('danger'); setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = '🗑 Delete'; btn.classList.remove('danger'); } }, 4000); return; }
+  if (kind === 'sessions') {
+    DB.sessions = DB.sessions.filter(x => !ids.has(x.id));
+    if (lastResultId && ids.has(lastResultId)) $('#resultCard').classList.add('hidden');
+    $('#detailCard').classList.add('hidden');
+    save(); refreshHistory();
+  } else {
+    DB.weights = DB.weights.filter(x => !ids.has(x.id)); syncBw(); save(); refreshWeight(); renderWeighBanner();
+  }
+  updateMoveBar(kind); toast(`Deleted ${ids.size}`);
+}
+const CMP_COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea', '#dc2626', '#0891b2'];
+function showCompare() {
+  const ids = $$('[data-sel="sessions"]:checked').map(i => i.value);
+  const list = ids.map(id => DB.sessions.find(x => x.id === id)).filter(Boolean).sort(byDate).slice(0, 6);
+  if (list.length < 2) return;
+  const types = [...new Set(list.map(x => x.type))];
+  const mdefs = types.length === 1 ? METRICS[types[0]] : [['peak', 'Peak force', 'kg', 1], ['pctBW', 'Peak / main', '% BW', 0], ['rfd', 'Peak RFD', 'kg/s', 0]];
+  const extra = [['rfd', 'Peak RFD', 'kg/s', 0], ['peak', 'Peak force', 'kg', 1]].filter(m => !mdefs.some(x => x[0] === m[0]));
+  const rowsDef = mdefs.concat(extra).filter(([k]) => list.some(x => x.metrics && x.metrics[k] != null));
+  const head = list.map((x, i) => `<th style="color:${CMP_COLORS[i]}">● ${new Date(x.date).toLocaleDateString('en-US', { day: 'numeric', month: 'short' })} ${new Date(x.date).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}<br><span class="muted" style="font-weight:500">${TESTS[x.type] ? TESTS[x.type].name : x.type} · ${HAND[x.hand] || ''} · ${esc(x.grip || '')}${x.edge ? ' ' + x.edge + ' mm' : ''}</span></th>`).join('');
+  const body = rowsDef.map(([k, l, u, d]) => {
+    const base = list[0].metrics[k];
+    return `<tr><td><b>${l}</b> <span class="muted">${u}</span></td>` + list.map((x, i) => {
+      const v = x.metrics[k];
+      const diff = i && v != null && base != null && base !== 0 ? (v - base) / Math.abs(base) * 100 : null;
+      return `<td><b>${fmt(v, d)}</b>${diff != null ? ` <span style="font-size:12px;color:${diff >= 0 ? 'var(--work)' : 'var(--danger)'}">${diff >= 0 ? '+' : ''}${fmt(diff, 0)}%</span>` : ''}</td>`;
+    }).join('') + '</tr>';
+  }).join('') + `<tr><td><b>Bodyweight</b> <span class="muted">kg</span></td>${list.map(x => `<td>${fmt(x.bw)}</td>`).join('')}</tr>` +
+    (list.some(x => x.pain && (x.pain.during != null || x.pain.after != null)) ? `<tr><td><b>Pain</b> <span class="muted">during / next day</span></td>${list.map(x => `<td>${x.pain && x.pain.during != null ? x.pain.during : '–'} / ${x.pain && x.pain.after != null ? x.pain.after : '–'}</td>`).join('')}</tr>` : '');
+  $('#detailCard').classList.remove('hidden');
+  $('#detailTitle').textContent = `Comparing ${list.length} sessions` + (types.length > 1 ? ' (different tests)' : '');
+  $('#detailRec').innerHTML = '';
+  $('#detailStats').innerHTML = `<div class="tablewrap" style="grid-column:1/-1"><table><thead><tr><th></th>${head}</tr></thead><tbody>${body}</tbody></table><div class="note">% = change compared with the first (oldest) session.</div></div>`;
+  $('#detailPain').innerHTML = '';
+  $('#detailReps').innerHTML = '';
+  requestAnimationFrame(() => {
+    const all = list.flatMap(x => x.trace || []);
+    const xMax = Math.max(1, ...all.map(p => p[0])), yMax = Math.max(10, ...all.map(p => p[1])) * 1.1;
+    drawChart($('#detailChart'), { xMin: 0, xMax, yMin: Math.min(0, ...all.map(p => p[1])), yMax, yLabel: 'kg', xFmt: x => x + 's',
+      series: list.map((x, i) => ({ points: x.trace || [], color: CMP_COLORS[i], width: 1.8 })) });
+  });
+  $('#detailCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function moveSelected(kind) {
+  if (T) { toast('Stop the current test first.'); return; }
+  const ids = new Set($$(`[data-sel="${kind}"]:checked`).map(i => i.value)), pid = $(`[data-moveto="${kind}"]`).value, prof = PROFILES.list.find(p => p.id === pid);
+  if (!ids.size || !prof) return;
+  const tgt = readProfileDB(pid) || { settings: { bw: 70, prep: 5, sound: true, test: 'max', hand: 'L', grip: 'Half crimp', edge: 20, params: {}, activeInjury: null }, sessions: [], injuries: [] };
+  ['sessions', 'weights', 'climbs', 'missions', 'injuries'].forEach(k => tgt[k] = tgt[k] || []);
+  let n = 0;
+  if (kind === 'sessions') {
+    const tw = [...tgt.weights].sort((a, b) => a.date !== b.date ? (a.date < b.date ? -1 : 1) : ((a.ts || '') < (b.ts || '') ? -1 : 1)).pop();
+    const tbw = tw ? tw.kg : (tgt.settings && tgt.settings.bw && tgt.settings.bw !== 70 ? tgt.settings.bw : null);
+    const have = new Set(tgt.sessions.map(x => x.id)), BASE = { max: 'peak', repeaters: 'meanAll', cf: 'cf', program: 'mean', rehab: 'mean' };
+    DB.sessions.filter(x => ids.has(x.id)).forEach(x => {
+      const c = JSON.parse(JSON.stringify(x));
+      if (have.has(c.id)) c.id += 'm' + Date.now().toString(36);
+      c.injury = null; c.movedFrom = curProfile().name; c.bw = tbw;
+      const bk = BASE[c.type]; if (bk && c.metrics && c.metrics[bk] != null) c.metrics.pctBW = tbw ? Math.round(c.metrics[bk] / tbw * 1000) / 10 : null;
+      tgt.sessions.push(c); n++;
+    });
+    DB.sessions = DB.sessions.filter(x => !ids.has(x.id));
+  } else {
+    const have = new Set(tgt.weights.map(x => x.id));
+    DB.weights.filter(x => ids.has(x.id)).forEach(x => { const c = Object.assign({}, x); if (have.has(c.id)) c.id += 'm' + Date.now().toString(36); tgt.weights.push(c); n++; });
+    DB.weights = DB.weights.filter(x => !ids.has(x.id));
+    syncBw();
+  }
+  try { writeProfileData(pid, tgt); } catch (e) { toast('Could not write to the other profile: ' + e.message, 5000); return; }
+  save(); refreshHistory(); refreshWeight(); renderWeighBanner();
+  $('#detailCard').classList.add('hidden'); if (lastResultId && !DB.sessions.some(x => x.id === lastResultId)) $('#resultCard').classList.add('hidden');
+  updateMoveBar(kind);
+  toast(`Moved ${n} ${kind === 'sessions' ? 'session' : 'weigh-in'}${n === 1 ? '' : 's'} to ${prof.name}` + (kind === 'sessions' ? ' · % bodyweight now uses ' + prof.name + "'s weight" : ''), 5000);
+}
+function initMove() {
+  document.addEventListener('change', e => {
+    const sel = e.target.closest('[data-sel]'), all = e.target.closest('[data-selall]');
+    if (all) { $$(`[data-sel="${all.dataset.selall}"]`).forEach(i => i.checked = all.checked); updateMoveBar(all.dataset.selall); }
+    if (sel) updateMoveBar(sel.dataset.sel);
+  });
+  document.addEventListener('click', e => {
+    const mv = e.target.closest('[data-domove]'), cl = e.target.closest('[data-clearsel]');
+    if (mv) moveSelected(mv.dataset.domove);
+    const mg = e.target.closest('[data-domerge]'); if (mg) mergeSelected(mg);
+    const dl = e.target.closest('[data-dodel]'), cp = e.target.closest('[data-docompare]');
+    if (dl) deleteSelected(dl.dataset.dodel, dl);
+    if (cp) showCompare();
+    if (cl) { $$(`[data-sel="${cl.dataset.clearsel}"], [data-selall="${cl.dataset.clearsel}"]`).forEach(i => i.checked = false); updateMoveBar(cl.dataset.clearsel); }
+  });
+}
+
+/* ================= sections the user can switch on/off ================= */
+const MODULES = [['game', '🏆', 'Game: XP, quests, ranks and badges'], ['weight', '⚖️', 'Weight log'], ['kilter', '🧗', 'Kilter board log and skill hexagon'], ['outdoor', '⛰️', 'Outdoor climbing log (boulder and rope)'], ['taping', '🩹', 'Taping guide']];
+const MOD = k => !DB.settings.modules || DB.settings.modules[k] !== false;
+function applyModules() {
+  MODULES.forEach(([k]) => document.body.classList.toggle('no-' + k, !MOD(k)));
+  $('#tabClimb').classList.toggle('hidden', !MOD('kilter') && !MOD('outdoor'));
+  $('#tabTroph').textContent = MOD('game') ? '🏆 Trophies' : '📅 Test calendar';
+  const cur = $$('.tabs button').find(b => b.classList.contains('active'));
+  if (cur && getComputedStyle(cur).display === 'none') switchView('train');
+}
+function modChecks(prefix) { return MODULES.map(([k, ic, l]) => `<label><input type="checkbox" data-mod="${k}" id="${prefix}${k}"${MOD(k) ? ' checked' : ''}> ${ic} ${l}</label>`).join(''); }
+function eqChecks(prefix) { return EQUIP.map(([k, ic, l]) => `<label><input type="checkbox" data-eq="${k}" id="${prefix}eq_${k}"${hasEq(k) ? ' checked' : ''}> ${ic} ${l}</label>`).join(''); }
+function renderEqSet() { const el = $('#eqSet'); if (el) el.innerHTML = eqChecks('set_'); }
+function renderRestSet() { const el = $('#restSet'); if (!el) return; el.innerHTML = restChips('set'); }
+function renderModList() {
+  $('#modList').innerHTML = modChecks('mod_');
+  $('#modList').onchange = e => { const k = e.target.dataset.mod; if (!k) return; DB.settings.modules = Object.assign({}, DB.settings.modules, { [k]: e.target.checked }); save(); applyModules(); };
+}
+
 /* ================= test definitions ================= */
 const TESTS = {
   warmup: { name: 'Warm-up', desc: 'Guided warm-up for test days (about 20 min): general warm-up, mobility, rising pulls on the Progressor from 30% to 85% of your max, then a rest before testing. Modelled on the standardized warm-up used in climbing finger-strength test research.',
@@ -811,6 +1024,35 @@ function getParams(type) {
   const p = {};
   TESTS[type].params.forEach(([k, , v]) => p[k] = stored[k] != null ? +stored[k] : v);
   return p;
+}
+
+/* ================= single-finger isolation and wall-anchor setups ================= */
+// Each setup is tracked as its own "grip", so maxes, rehab loads and injured-vs-healthy comparisons never mix whole-hand and one-finger numbers.
+function curGrip() {
+  const f = $('#isoFinger').value, w = $('#setup').value === 'wall';
+  return $('#grip').value + (f ? ' · ' + f + ' finger only' : '') + (w ? ' · wall anchor' : '');
+}
+function fingerDeficit() { // injured vs healthy hand, same finger setup, latest max pull of each
+  const inj = activeInjury(); if (!inj) return null;
+  const g = curGrip(), other = inj.hand === 'L' ? 'R' : 'L';
+  const last = h => DB.sessions.filter(s => s.type === 'max' && s.hand === h && s.grip === g && s.metrics && s.metrics.peak).sort((a, b) => a.date < b.date ? 1 : -1)[0];
+  const a = last(inj.hand), b = last(other); if (!a || !b || !b.metrics.peak) return null;
+  return { inj: a.metrics.peak, ok: b.metrics.peak, pct: Math.max(0, Math.round((1 - a.metrics.peak / b.metrics.peak) * 100)) };
+}
+function renderIsoNote() {
+  const f = $('#isoFinger').value, w = $('#setup').value === 'wall', n = $('#isoNote'); if (!n) return;
+  const parts = [];
+  if (f) {
+    parts.push('<b>One finger:</b> put that finger on its own small hold, or in a loop around its middle segment, clipped to the Progressor so it can pull down a little. Hold a fixed handle or edge with the other fingers so the device measures only that finger. Compare it with the same finger on the other hand.');
+    parts.push('<b>One-finger crimp test (Iruretagoiena-Urbieta et al. 2020):</b> injured hand first, then the other hand, 3 maximal pulls of 5 s each on a 20 mm edge, and stop at the first pain. In climbers with A2 or A4 injuries, the one-finger force deficit was linked to pulley damage on ultrasound; whole-hand crimps were not. A deficit above about 41% matched a tendon–bone distance over 2 mm. Use it to follow your recovery, not to diagnose yourself.');
+  }
+  const d = fingerDeficit(); if (d) parts.push(`<b>Your deficit:</b> ${d.pct}% weaker than ${f ? 'the same finger on ' : ''}the other hand (${fmt(d.inj, 1)} kg vs ${fmt(d.ok, 1)} kg).`);
+  if ($('#hand').value === 'B' && TESTS[DB.settings.test].oneHand) {
+    const hs = requiredHands({ type: DB.settings.test, hands: 'B', date: todayStr() });
+    parts.push(hs.length < 2 ? 'With Both, only the healthy hand is tested until full climbing.' : activeInjury() ? 'With Both, it tests one hand and then the other (injured hand first).' : 'With Both, it tests one hand and then the other.');
+  }
+  if (w) parts.push('<b>Wall anchor:</b> fix the Progressor to a wall or rack anchor and pull with your arm in the same position every time. Results are kept apart from pulls from below, because the setup changes the numbers.');
+  n.innerHTML = parts.join('<br>'); n.classList.toggle('hidden', !parts.length);
 }
 
 /* ================= live data ================= */
@@ -1009,7 +1251,6 @@ async function keepAwake(on) {
 /* ================= test engine ================= */
 let T = null;
 const WU_STEPS = [{ pct: 30, work: 10, rest: 10, reps: 2 }, { pct: 45, work: 10, rest: 15, reps: 2 }, { pct: 60, work: 7, rest: 30, reps: 2 }, { pct: 75, work: 5, rest: 60, reps: 1 }, { pct: 85, work: 3, rest: 90, reps: 1 }];
-function fullClimbOK(inj, ds) { const sg = SCHOFFL[inj.grade]; if (!sg || !inj.date) return false; return dayNum(ds || todayStr()) - dayNum(inj.date) >= sg.full[0] * 7; }
 function warmupSteps() { const inj = activeInjury(), capped = inj && !fullClimbOK(inj) ? inj.hand : null; return WU_STEPS.map(st => Object.assign({}, st, { skip: capped && st.pct > 60 ? [capped] : [] })); }
 function warmupParams(hand) {
   const base = getParams('warmup'); Object.keys(base).forEach(k => { const v = (DB.settings.params.warmup || {})[k]; if (v === 0) base[k] = 0; }); const st = DB.settings.wuMax || {}, grip = curGrip(), inj = activeInjury();
@@ -1799,6 +2040,120 @@ function importJson(file) {
   rd.readAsText(file);
 }
 
+/* ================= train screen: test picker, injury warnings, rehab max ================= */
+function renderTestPicker() {
+  if (TESTS[DB.settings.test] && TESTS[DB.settings.test].hidden) DB.settings.test = 'program';
+  $('#testPicker').innerHTML = Object.entries(TESTS).filter(([, v]) => !v.hidden).map(([k, v]) => `<button data-test="${k}" class="${k === DB.settings.test ? 'active' : ''}">${v.name}</button>`).join('');
+  const t = TESTS[DB.settings.test], p = getParams(DB.settings.test);
+  $('#testDesc').textContent = t.desc;
+  $('#testParams').innerHTML = t.params.map(([k, l]) => `<div><label>${l}<input type="number" min="${DB.settings.test === 'warmup' ? 0 : 1}" step="1" data-param="${k}" value="${p[k]}"></label></div>`).join('');
+  $('#testParams').classList.toggle('hidden', !t.params.length);
+  renderHelper(); updateWarn(); renderProgram(); renderWarmup(); renderRehabMax(); renderIsoNote();
+}
+function injLabel(i) { return i ? `${HAND[i.hand]} ${i.finger.toLowerCase()} finger · ${i.struct}${i.grade ? ' · grade ' + i.grade : ''}` : ''; }
+function daysSince(d) { return Math.floor((Date.now() - new Date(d + 'T12:00:00').getTime()) / 864e5); }
+let startArmed = false;
+function riskyTest(h = $('#hand').value) {
+  const inj = activeInjury();
+  return !!(inj && h === inj.hand && (['cf', 'repeaters'].includes(DB.settings.test) || (DB.settings.test === 'max' && !rehabMaxOn(h))));
+}
+const RMAX = { attempts: 2, work: 7, rest: 120, ramp: 3, maxRise: 40 };
+function rehabMaxOn(h = $('#hand').value) { const inj = activeInjury(); return !!(inj && h === inj.hand && !DB.settings.rehabMaxOff); }
+function renderRehabMax() {
+  const box = $('#rehabMaxBox'), inj = activeInjury();
+  const show = DB.settings.test === 'max' && inj && $('#hand').value === inj.hand;
+  box.classList.toggle('hidden', !show);
+  const on = !DB.settings.rehabMaxOff, gp = getParams('max');
+  if (DB.settings.test === 'max') $$('#testParams input').forEach(i => { const k = i.dataset.param, lock = !!(show && on); i.disabled = lock || !!T; i.value = lock ? RMAX[k] : gp[k]; });
+  if (!show) return;
+  box.innerHTML = `<label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px"><input type="checkbox" id="rehabMaxChk" ${on ? 'checked' : ''}> <b>🩹 Pain-free max (rehab)</b></label>` +
+    (on ? `<div style="font-size:13px;margin-top:4px">Set automatically for your injured hand: <b>2 attempts × 7 s</b> (3 s slow build-up, then hold), <b>2 min rest</b>. It beeps if you pull too fast, and tapping discomfort 3+ stops the test. The result becomes your Rehab program max.</div>`
+      : `<div style="font-size:13px;margin-top:4px;color:var(--danger)">Off: a normal all-out max test on your injured hand.</div>`);
+  $('#rehabMaxChk').onchange = e => { DB.settings.rehabMaxOff = !e.target.checked; save(); renderRehabMax(); updateWarn(); };
+}
+function rehabMaxResultHTML(s) {
+  const st = progState(s.hand), rec = st.rec[st.program];
+  return `<div class="rec"><b>Pain-free max: ${fmt(s.metrics.peak)} kg</b> (${esc(s.grip)}), saved as your Rehab program max.` +
+    (s.painStop ? ' Stopped for discomfort, so this is the best pull before it.' : '') +
+    (s.fastWarns ? ` <span style="color:var(--rest)">You pulled too fast ${s.fastWarns}× – build up slower next time.</span>` : '') +
+    (rec && rec.advance ? ` <button class="small primary" data-gotest-prog="${rec.advance}">Switch to ${PROGRAMS[rec.advance].name}</button>` : ` <button class="small" data-gotest-prog="">Open Rehab program</button>`) + '</div>';
+}
+function updateWarn() {
+  startArmed = false;
+  const b = $('#btnStart'); b.textContent = 'Start test'; b.classList.replace('danger', 'primary');
+  const w = $('#injWarn'), inj = activeInjury();
+  if (riskyTest()) {
+    w.innerHTML = `<b>This is your injured hand</b> (${esc(injLabel(inj))}). All-out tests put high load on the pulleys, especially in crimp grips. Consider <b>Rehab isometrics</b> in open hand. Press Start twice to run it anyway.`;
+    w.classList.remove('hidden');
+  } else if (inj && $('#hand').value === inj.hand && /crimp/i.test($('#grip').value)) {
+    w.innerHTML = `<b>Injured hand in a crimp grip.</b> Crimping loads the A2 pulley much more than open hand.${inj.limit ? ' Load-limit alarm: ' + inj.limit + ' kg.' : ''}`;
+    w.classList.remove('hidden');
+  } else w.classList.add('hidden');
+}
+function renderHelper() {
+  const el = $('#rehabHelper');
+  if (DB.settings.test !== 'rehab') { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  const inj = activeInjury(), hand = $('#hand').value, grip = curGrip();
+  const other = inj ? (inj.hand === 'L' ? 'R' : 'L') : (hand === 'L' ? 'R' : hand === 'R' ? 'L' : null);
+  const best = other ? healthyBestMax(other, grip) : null;
+  if (!other) { el.innerHTML = 'Pick Left or Right to get load suggestions from your other hand.'; return; }
+  if (!best) { el.innerHTML = `Tip: do a <b>Max pull</b> with your ${HAND[other].toLowerCase()} hand in <b>${esc(grip)}</b> to get target suggestions as a % of your healthy hand.`; return; }
+  el.innerHTML = `${HAND[other]}-hand best max pull (${esc(grip)}): <b>${fmt(best)} kg</b>. Set target to:<br>` +
+    [20, 30, 40, 50, 60, 70, 80].map(p => `<button class="small" data-pct="${p}">${p}% · ${fmt(best * p / 100)} kg</button>`).join('');
+  el.querySelectorAll('[data-pct]').forEach(b => b.onclick = () => {
+    const v = Math.round(best * b.dataset.pct / 100 * 2) / 2;
+    DB.settings.params.rehab = DB.settings.params.rehab || {}; DB.settings.params.rehab.target = v; save(); renderTestPicker();
+    toast('Target set to ' + v + ' kg');
+  });
+}
+function renderBanner() {
+  const inj = activeInjury(), b = $('#injBanner');
+  if (!inj) { b.classList.add('hidden'); return; }
+  const d = inj.date ? daysSince(inj.date) : null;
+  b.innerHTML = `<div><b>Rehab mode:</b> ${esc(injLabel(inj))}${d != null && d >= 0 ? ` · day ${d} (week ${Math.floor(d / 7) + 1})` : ''}${inj.limit ? ` · load-limit alarm at ${inj.limit} kg` : ''}</div><span><button class="small" id="btnInjTape">🩹 How to tape</button> <button class="small" id="btnInjSettings">Edit</button></span>`;
+  const sg = SCHOFFL[inj.grade];
+  if (!sg) b.innerHTML += `<div style="width:100%;font-size:14px" class="muted">Set the grade in Settings to see Schöffl's return-to-climbing timeline.</div>`;
+  else if (d != null && d >= 0) {
+    const w = d / 7, e0 = sg.easy[0], f0 = sg.full[0], f1 = sg.full[sg.full.length - 1];
+    const wk = a => a.length > 1 ? 'weeks ' + a[0] + '–' + a[1] : 'week ' + a[0];
+    let phase;
+    if (w < e0) phase = `rehab loading only for now · easy climbing from ${wk(sg.easy)} (in ${e0 * 7 - d} days)`;
+    else if (w < f0) phase = `<b>easy climbing allowed</b> (with tape) · full climbing from ${wk(sg.full)} (in ${f0 * 7 - d} days)`;
+    else if (w < f1) phase = `<b>full climbing window</b> (${wk(sg.full)}) · build up gradually, only if pain-free`;
+    else phase = `past the guideline's full-climbing time · return fully if pain-free and your ${HAND[inj.hand].toLowerCase()} hand is close to your ${(inj.hand === 'L' ? HAND.R : HAND.L).toLowerCase()}`;
+    b.innerHTML += `<div style="width:100%;font-size:14px"><b>Schöffl guideline, grade ${inj.grade}:</b> ${phase}. Tape: ${sg.tape}.</div>`;
+  }
+  const pend = DB.sessions.filter(s => (s.injury || s.type === 'program') && (!s.pain || s.pain.after == null) && Date.now() - new Date(s.date).getTime() > 8 * 36e5 && Date.now() - new Date(s.date).getTime() < 72 * 36e5).sort(byDate).pop();
+
+  b.classList.remove('hidden');
+  $('#btnInjSettings').onclick = () => switchView('settings');
+  $('#btnInjTape').onclick = () => switchView('taping');
+
+}
+function renderInjuries() {
+  const rows = [...DB.injuries].sort((a, b) => (b.date || '') < (a.date || '') ? -1 : 1);
+  $('#injList').innerHTML = rows.length ? '<table><thead><tr><th>Injury</th><th>Date</th><th>Limit</th><th>Status</th><th></th></tr></thead><tbody>' + rows.map(i => {
+    const active = i.id === DB.settings.activeInjury && !i.healed;
+    return `<tr><td>${esc(injLabel(i))}${i.notes ? '<br><span class="muted" style="font-size:12px">' + esc(i.notes) + '</span>' : ''}</td>
+      <td>${i.date || '—'}</td>
+      <td><input type="number" min="0" step="0.5" style="width:80px;margin:0" data-inj-limit="${i.id}" value="${i.limit || ''}" placeholder="—"></td>
+      <td>${i.healed ? 'Healed ' + i.healed : active ? '<b style="color:var(--rest)">Active</b>' : 'Inactive'}</td>
+      <td style="white-space:nowrap">${!i.healed && !active ? `<button class="small" data-inj-act="${i.id}">Set active</button> ` : ''}${!i.healed ? `<button class="small" data-inj-heal="${i.id}">Mark healed</button> ` : `<button class="small" data-inj-reopen="${i.id}">Reopen</button> `}<button class="small" data-inj-del="${i.id}">Delete</button></td></tr>`;
+  }).join('') + '</tbody></table>' : '<p class="muted">No injuries logged.</p>';
+  renderBanner(); updateWarn(); renderHelper();
+}
+
+/* ================= injuries: Schöffl & Schöffl 2006 pulley guideline ================= */
+const SCHOFFL = {
+  I: { easy: [4], full: [6], tape: 'H-tape for 3 months once you start climbing' },
+  II: { easy: [4], full: [6, 8], tape: 'H-tape on A2 and A3 for 3 months once you start climbing' },
+  III: { easy: [6, 8], full: [12], tape: 'H-tape on A2 and A3 (possibly a pulley ring) for 6 months once you start climbing' },
+  IV: { easy: [16], full: [26], tape: 'pulley ring for more than a year once you start climbing' }
+};
+
+function fullClimbOK(inj, ds) { const sg = SCHOFFL[inj.grade]; if (!sg || !inj.date) return false; return dayNum(ds || todayStr()) - dayNum(inj.date) >= sg.full[0] * 7; }
+
 /* ================= taping ================= */
 // all checked available + embeddable on YouTube (Nov 2026)
 const TAPE_VIDEOS = [
@@ -1830,21 +2185,6 @@ function renderTaping() {
   $('#tapeVids').onclick = e => { const a = e.target.closest('[data-vid]'); if (!a) return; e.preventDefault(); playVideo(TAPE_VIDEOS[+a.dataset.vid]); };
   $('#tapeVidNote').textContent = canEmbed() ? 'Videos play right here.' : 'Videos open in a small player window on top of this page. YouTube does not allow its player inside a page opened as a local file.';
 }
-
-/* ================= Schöffl & Schöffl 2006 pulley guideline ================= */
-const SCHOFFL = {
-  I: { easy: [4], full: [6], tape: 'H-tape for 3 months once you start climbing' },
-  II: { easy: [4], full: [6, 8], tape: 'H-tape on A2 and A3 for 3 months once you start climbing' },
-  III: { easy: [6, 8], full: [12], tape: 'H-tape on A2 and A3 (possibly a pulley ring) for 6 months once you start climbing' },
-  IV: { easy: [16], full: [26], tape: 'pulley ring for more than a year once you start climbing' }
-};
-
-/* ================= dates ================= */
-function todayStr(d = new Date()) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
-const dayNum = ds => Math.round(Date.parse(ds + 'T12:00:00') / 864e5);
-const fmtDay = ds => new Date(ds + 'T12:00:00').toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
-const signed = (v, d = 1) => v == null || !isFinite(v) ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + fmt(Math.abs(v), d);
-function dateTicks(xMin, xMax, n = 5) { const t = []; for (let i = 0; i <= n; i++) { const x = xMin + (xMax - xMin) * i / n; t.push([x, new Date(x).toLocaleDateString('en-US', { day: 'numeric', month: 'short' })]); } return t; }
 
 /* ================= weight ================= */
 let wRange = 90;
@@ -2013,7 +2353,7 @@ function initWeight() {
   renderWeighBanner();
 }
 
-/* ================= skills (Kilter) ================= */
+/* ================= Kilter log and skill hexagon ================= */
 const GRADES = ['4a', '4b', '4c', '5a', '5b', '5c', '6a', '6a+', '6b', '6b+', '6c', '6c+', '7a', '7a+', '7b', '7b+', '7c', '7c+', '8a', '8a+', '8b', '8b+', '8c', '8c+'];
 const VMAP = [0, 0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 const gLabel = g => { const i = Math.max(0, Math.min(GRADES.length - 1, Math.floor(g + 1e-9))); return GRADES[i] + ' / V' + VMAP[i]; };
@@ -2196,203 +2536,86 @@ function initSkills() {
   $('#fileKilter').onchange = e => { if (e.target.files[0]) importKilter(e.target.files[0]); e.target.value = ''; };
 }
 
-/* ================= game layer ================= */
-const LEVEL_NAMES = GRADES;
-const xpNeed = L => 25 * (L - 1) * (L - 1) + 75 * (L - 1);   // cumulative XP to reach level L
-function levelOf(xp) { let L = 1; while (xp >= xpNeed(L + 1)) L++; return L; }
-function climbGrade() {
-  const h = axisScores(dayNum(todayStr())), scored = STYLES.filter(([k]) => h[k].score != null);
-  if (scored.length >= 3) return { g: mean(scored.map(([k]) => h[k].score)), kind: 'ALL-ROUND', n: scored.length };
-  if (h._overall != null) return { g: h._overall, kind: 'BOARD', n: scored.length };
-  return { g: null, kind: 'UNRATED', n: 0 };
+/* ================= outdoor climbing log ================= */
+const FONT = ['3', '4', '4+', '5', '5+', '6A', '6A+', '6B', '6B+', '6C', '6C+', '7A', '7A+', '7B', '7B+', '7C', '7C+', '8A', '8A+', '8B', '8B+', '8C', '8C+', '9A'];
+const FONT_V = ['VB', 'V0', 'V0', 'V1', 'V2', 'V3', 'V3', 'V4', 'V4', 'V5', 'V5', 'V6', 'V7', 'V8', 'V8', 'V9', 'V10', 'V11', 'V12', 'V13', 'V14', 'V15', 'V16', 'V17'];
+const FRENCH = ['3', '4a', '4b', '4c', '5a', '5b', '5c', '6a', '6a+', '6b', '6b+', '6c', '6c+', '7a', '7a+', '7b', '7b+', '7c', '7c+', '8a', '8a+', '8b', '8b+', '8c', '8c+', '9a', '9a+', '9b', '9b+', '9c'];
+const FRENCH_YDS = ['5.4', '5.5', '5.6', '5.7', '5.8', '5.9', '5.10a', '5.10b', '5.10c', '5.10d', '5.11a', '5.11b', '5.11c', '5.11d', '5.12a', '5.12b', '5.12c', '5.12d', '5.13a', '5.13b', '5.13c', '5.13d', '5.14a', '5.14b', '5.14c', '5.14d', '5.15a', '5.15b', '5.15c', '5.15d'];
+const OTYPE = { boulder: 'Boulder', sport: 'Sport', trad: 'Trad' };
+const ORES = { onsight: 'Onsight', flash: 'Flash', redpoint: 'Redpoint', send: 'Send', project: 'Not sent yet' };
+const isBoulder = t => t === 'boulder';
+const oGradeLabel = (t, g) => isBoulder(t) ? FONT[g] + ' / ' + FONT_V[g] : FRENCH[g] + ' / ' + FRENCH_YDS[g];
+let oEditId = null;
+function oFillGrades(keep) {
+  const t = $('#oType').value, list = isBoulder(t) ? FONT : FRENCH;
+  const def = keep != null ? keep : (DB.settings.oLast && DB.settings.oLast[t] != null ? DB.settings.oLast[t] : (isBoulder(t) ? 7 : 9));
+  $('#oGrade').innerHTML = list.map((g, i) => `<option value="${i}"${i === def ? ' selected' : ''}>${oGradeLabel(t, i)}</option>`).join('');
+  const res = isBoulder(t) ? ['flash', 'send', 'project'] : ['onsight', 'flash', 'redpoint', 'project'];
+  const prev = $('#oResult').value;
+  $('#oResult').innerHTML = res.map(r => `<option value="${r}">${ORES[r]}</option>`).join('');
+  $('#oResult').value = res.includes(prev) ? prev : (isBoulder(t) ? 'send' : 'redpoint');
 }
-const dayOf = iso => todayStr(new Date(iso));
-function addDays(ds, n) { return todayStr(new Date(Date.parse(ds + 'T12:00:00') + n * 864e5)); }
-function streakFrom(days) {
-  const set = new Set(days); let cur = 0, best = 0, run = 0;
-  [...set].sort().forEach((d, i, a) => { run = i && dayNum(d) - dayNum(a[i - 1]) === 1 ? run + 1 : 1; best = Math.max(best, run); });
-  let d = todayStr(); if (!set.has(d)) d = addDays(d, -1);
-  while (set.has(d)) { cur++; d = addDays(d, -1); }
-  return { cur, best, today: set.has(todayStr()) };
+function oResetForm() {
+  oEditId = null; $('#oDate').value = todayStr(); $('#oName').value = ''; $('#oTries').value = 1;
+  $('#oFormTitle').textContent = 'Log an outdoor climb'; $('#btnSaveOutdoor').textContent = 'Save climb'; $('#btnCancelOutdoor').classList.add('hidden');
+  oFillGrades();
 }
-function rehabHand() { const inj = activeInjury(); if (inj) return inj.hand; const p = DB.sessions.filter(s => s.type === 'program').sort(byDate).pop(); return p ? p.hand : null; }
-function nextRehab() {
-  const hand = rehabHand(); if (!hand) return null;
-  const st = progState(hand), prog = st.program, minH = prog === 'capacity' ? 6 : 44;
-  const list = DB.sessions.filter(s => s.type === 'program' && s.hand === hand && !s.painStop).sort(byDate);
-  const last = list[list.length - 1];
-  const today = list.filter(s => dayOf(s.date) === todayStr()).length;
-  const maxToday = prog === 'capacity' ? 2 : 1;
-  const nextAt = last ? Date.parse(last.date) + minH * 36e5 : 0;
-  return { hand, prog, last, doneToday: today, maxToday, nextAt, available: Date.now() >= nextAt && today < maxToday };
-}
-function gameEvents() {
-  const ev = [], add = (date, xp, label, kind) => ev.push({ date, xp, label, kind });
-  const wl = weightList();
-  wl.forEach(w => { add(w.date, 10, 'Morning weigh-in', 'weigh'); if (w.waist) add(w.date, 5, 'Waist measured', 'weigh'); });
-  const tests = {}, lastProg = {};
-  [...DB.sessions].filter(x => !x.derived).sort(byDate).forEach(s => {
-    const day = dayOf(s.date);
-    if (s.type === 'program') {
-      const prev = lastProg[s.hand], hrs = prev ? (Date.parse(s.date) - Date.parse(prev.date)) / 36e5 : Infinity;
-      const ok = hrs >= ((s.params && s.params.program) === 'capacity' ? 6 : 44);
-      if (s.painStop) add(day, 20, 'Stopped when it hurt: smart call', 'smart');
-      else if (!s.stopped) { add(day, ok ? 30 : 10, ok ? 'Rehab session' : 'Rehab session (too soon after the last one)', 'rehab'); lastProg[s.hand] = s; }
-      if ((s.adjustments || []).some(a => /^Pain/.test(a)) && !s.painStop) add(day, 5, 'Lowered the load for pain', 'smart');
-    } else if (s.type === 'warmup') {
-      tests['w' + day] = (tests['w' + day] || 0) + 1;
-      if (!s.stopped && tests['w' + day] <= 2) add(day, 5, 'Warm-up done', 'test');
-    } else {
-      tests[day] = (tests[day] || 0) + 1;
-      if (tests[day] <= 3) add(day, 15, (TESTS[s.type] ? TESTS[s.type].name : 'Test') + ' test', 'test');
+function initOutdoor() {
+  DB.outdoor = DB.outdoor || [];
+  $('#oType').value = (DB.settings.oLast && DB.settings.oLast.type) || 'boulder';
+  if (DB.settings.oLast && DB.settings.oLast.crag) $('#oCrag').value = DB.settings.oLast.crag;
+  $('#oType').onchange = () => oFillGrades();
+  $('#oChartKind').onchange = refreshOutdoor;
+  oResetForm();
+  $('#btnCancelOutdoor').onclick = oResetForm;
+  $('#btnSaveOutdoor').onclick = () => {
+    const t = $('#oType').value, c = { date: $('#oDate').value || todayStr(), type: t, name: $('#oName').value.trim(), crag: $('#oCrag').value.trim(), grade: +$('#oGrade').value, result: $('#oResult').value, tries: Math.max(1, Math.round(+$('#oTries').value || 1)) };
+    if (c.result === 'onsight' || c.result === 'flash') c.tries = 1;
+    if (oEditId) { const o = DB.outdoor.find(x => x.id === oEditId); if (o) Object.assign(o, c); }
+    else DB.outdoor.push(Object.assign({ id: 'o' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) }, c));
+    DB.settings.oLast = Object.assign({}, DB.settings.oLast, { type: t, crag: c.crag, [t === 'boulder' ? 'boulder' : 'rope']: c.grade, [t]: c.grade });
+    toast(oEditId ? 'Climb updated' : 'Climb saved'); save(); oResetForm(); refreshOutdoor();
+  };
+  $('#oTable').onclick = e => {
+    const ed = e.target.closest('[data-oedit]'), del = e.target.closest('[data-odel]');
+    if (ed) {
+      const c = DB.outdoor.find(x => x.id === ed.dataset.oedit); if (!c) return;
+      oEditId = c.id; $('#oDate').value = c.date; $('#oType').value = c.type; oFillGrades(c.grade); $('#oResult').value = c.result;
+      $('#oName').value = c.name || ''; $('#oCrag').value = c.crag || ''; $('#oTries').value = c.tries || 1;
+      $('#oFormTitle').textContent = 'Edit climb'; $('#btnSaveOutdoor').textContent = 'Update climb'; $('#btnCancelOutdoor').classList.remove('hidden');
+      $('#oFormTitle').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else if (del) {
+      if (del.dataset.armed) { DB.outdoor = DB.outdoor.filter(x => x.id !== del.dataset.odel); save(); refreshOutdoor(); toast('Deleted 1'); }
+      else { del.dataset.armed = '1'; del.textContent = 'Sure?'; del.classList.add('danger'); setTimeout(() => { if (del.isConnected) { delete del.dataset.armed; del.textContent = 'Delete'; del.classList.remove('danger'); } }, 3000); }
     }
-    if (s.pain && s.pain.during != null && ZONE(s.type)) add(day, 5, 'Pain rated', 'pain');
-    if (s.pain && s.pain.after != null) add(addDays(day, 1), 10, 'Next-morning pain rated', 'pain');
-  });
-  const perDay = {};
-  (DB.climbs || []).forEach(c => { perDay[c.date] = (perDay[c.date] || 0) + 1; if (perDay[c.date] <= 15) add(c.date, (c.styles || []).length ? 8 : 5, 'Kilter climb logged' + ((c.styles || []).length ? ' + tagged' : ''), 'climb'); });
-  (DB.outdoor || []).forEach(c => { perDay[c.date] = (perDay[c.date] || 0) + 1; if (perDay[c.date] <= 15) add(c.date, c.result === 'project' ? 5 : 8, 'Outdoor climb logged', 'climb'); });
-  (DB.missions || []).forEach(m => m.test ? add(m.date, 30, m.ex === 'pushtest' ? 'Push-up test: ' + m.sets[0] + ' reps' : 'Max test: ' + (EXERCISES[m.ex] ? EXERCISES[m.ex].name : m.ex), 'mission') : add(m.date, m.hit ? 25 : 15, (EXERCISES[m.ex] ? EXERCISES[m.ex].name : 'Push') + ' mission' + (m.hit ? ' (all sets hit)' : ''), 'mission'));
-  perfectDays().forEach(d => add(d, 20, 'Perfect day 💎', 'combo'));
-  [...new Set(DB.sessions.map(x => dayOf(x.date)))].forEach(d => testsOn(d).forEach(t => { if (testDone(d, t)) add(d, 20, 'Test day completed: ' + TNAME[t.type], 'test'); }));
-  const wd = new Set(wl.map(w => w.date)), td = new Set(ev.filter(e => ['rehab', 'test', 'climb', 'smart', 'mission'].includes(e.kind)).map(e => e.date));
-  [...wd].filter(d => td.has(d)).forEach(d => add(d, 15, 'Full day logged (weigh-in + training)', 'combo'));
-  return ev.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
-}
-function symmetry() {
-  const inj = activeInjury() || DB.injuries[DB.injuries.length - 1];
-  const weak = inj ? inj.hand : null; let best = null;
-  const grips = [...new Set(DB.sessions.filter(s => s.type === 'max').map(s => s.grip))];
-  grips.forEach(g => {
-    const L = healthyBestMax('L', g), R = healthyBestMax('R', g); if (!L || !R) return;
-    const r = weak ? (weak === 'L' ? L / R : R / L) : Math.min(L, R) / Math.max(L, R);
-    best = best == null ? r : Math.max(best, r);
-  });
-  return best;
-}
-function gameState() {
-  const ev = gameEvents(), xp = ev.reduce((a, e) => a + e.xp, 0), L = levelOf(xp), cg = climbGrade();
-  const act = streakFrom(ev.map(e => e.date)), weigh = streakFrom(weightList().map(w => w.date));
-  const prog = DB.sessions.filter(s => s.type === 'program');
-  const wl = weightList(), goal = +DB.settings.goalKg || null, a7 = avg7(wl), cur = a7.length ? a7[a7.length - 1][1] : null;
-  const rate = weeklyRate(wl);
-  const today = dayNum(todayStr()), hexNow = axisScores(today), hexPrev = axisScores(today - 90);
-  const sym = symmetry();
-  const g = {
-    xp, L, ev, act, weigh, sym, cg, grade: cg.kind === 'ALL-ROUND' ? Math.floor(cg.g + 1e-9) : null,
-    weighCount: wl.length, progCount: prog.filter(s => !s.stopped).length,
-    smart: prog.some(s => s.painStop || (s.adjustments || []).some(a => /^Pain/.test(a))),
-    painAfter: DB.sessions.filter(s => s.pain && s.pain.after != null).length,
-    graduate: prog.some(s => s.rec && /top of this program/.test(s.rec.why)),
-    maxHands: new Set(DB.sessions.filter(s => s.type === 'max').map(s => s.hand)),
-    climbs: (DB.climbs || []).length, flash: (DB.climbs || []).some(c => c.result === 'flash'),
-    hexAll: STYLES.every(([k]) => hexNow[k].score != null),
-    boardPB: hexNow._overall != null && hexPrev._overall != null && hexNow._overall > hexPrev._overall,
-    steady: rate != null && cur && -rate / cur * 100 >= 0.5 && -rate / cur * 100 <= 1,
-    half: goal && wl.length && cur != null && wl[0].kg > goal && (wl[0].kg - cur) >= (wl[0].kg - goal) / 2,
-    goal: goal && cur != null && cur <= goal
-  };
-  Object.assign(g, hiddenFacts(ev));
-  g.missionCount = (DB.missions || []).length;
-  g.badges = BADGES.map(([id, icon, name, desc, test, prog]) => ({ id, icon, name, desc, earned: !!test(g), progress: prog ? prog(g) : null }));
-  g.hidden = HIDDEN.map(([id, icon, name, desc, test]) => ({ id, icon, name, desc, earned: !!test(g), hidden: true }));
-  g.ranked = RANKED.map(([id, icon, name, desc, unit, th, val]) => { const v = val(g) || 0, t = tierOf(v, th); return { id, icon, name, desc, unit, th, v, t }; });
-  g.earnedCount = g.badges.concat(g.hidden).filter(b => b.earned).length;
-  g.totalCount = g.badges.length + g.hidden.length;
-  return g;
-}
-function perfectDays() {
-  const wd = new Set((DB.weights || []).map(w => w.date)), md = new Set((DB.missions || []).map(m => m.date));
-  const rd = new Set(DB.sessions.filter(s => s.type === 'program' && !s.stopped).map(s => dayOf(s.date)));
-  const needRehab = !!activeInjury();
-  const days = new Set([...wd].filter(d => (md.has(d) || isRecoveryDay(d)) && (!needRehab || rd.has(d) || restDayOK(d))));
-  return [...days];
-}
-function restDayOK(d) {
-  const hand = rehabHand(); if (!hand) return true;
-  const prev = DB.sessions.filter(s => s.type === 'program' && s.hand === hand && !s.stopped && dayOf(s.date) < d).sort(byDate).pop();
-  if (!prev) return false;
-  const minH = prev.params && prev.params.program === 'capacity' ? 6 : 44;
-  return Date.parse(d + 'T23:59:00') < Date.parse(prev.date) + minH * 36e5;
-}
-const hourOf = iso => iso ? new Date(iso).getHours() : null;
-function hiddenFacts(ev) {
-  const prog = DB.sessions.filter(s => s.type === 'program' && !s.stopped).sort(byDate);
-  const stamps = DB.sessions.map(s => s.date).concat((DB.missions || []).map(m => m.ts), (DB.weights || []).map(w => w.ts)).filter(Boolean);
-  let patience = 0, run = 0, last = null, pf = 0, prun = 0;
-  prog.forEach(s => {
-    const ok = !last || (Date.parse(s.date) - Date.parse(last.date)) / 36e5 >= (s.params && s.params.program === 'capacity' ? 6 : 44);
-    run = ok ? run + 1 : 1; patience = Math.max(patience, run); last = s;
-    prun = s.pain && s.pain.during === 0 ? prun + 1 : 0; pf = Math.max(pf, prun);
-  });
-  const flashes = {}; (DB.climbs || []).forEach(c => { if (c.result === 'flash') flashes[c.date] = (flashes[c.date] || 0) + 1; });
-  const days = [...new Set(ev.map(e => e.date))].sort();
-  const inj = DB.injuries.find(i => SCHOFFL[i.grade] && i.date);
-  const easyDay = inj ? addDays(inj.date, SCHOFFL[inj.grade].easy[0] * 7) : null;
-  return {
-    owl: stamps.some(t => hourOf(t) < 5),
-    early: (DB.weights || []).some(w => w.ts && hourOf(w.ts) >= 4 && hourOf(w.ts) < 7),
-    perfect: perfectDays().length > 0,
-    zen: prog.some(s => s.metrics && s.metrics.inZone >= 95 && (s.metrics.repsDone || 0) >= (s.metrics.repsPlanned || 1)),
-    flashflood: Object.values(flashes).some(n => n >= 3),
-    comeback: days.some((d, i) => i && dayNum(d) - dayNum(days[i - 1]) >= 8),
-    patience: patience >= 10, painfree: pf >= 7,
-    fifty: (DB.missions || []).some(m => EXERCISES[m.ex] && !EXERCISES[m.ex].area && EXERCISES[m.ex].unit !== 's' && m.sets.reduce((a, b) => a + b, 0) >= 50),
-    upside: mState().rung >= LADDER.indexOf('hspu'),
-    backboard: !!easyDay && (DB.climbs || []).some(c => c.date >= easyDay),
-    newyear: days.some(d => d.endsWith('-01-01')),
-    bythebook: DB.sessions.some(m => m.type === 'max' && DB.sessions.some(w => w.type === 'warmup' && !w.stopped && dayOf(w.date) === dayOf(m.date) && w.date < m.date))
   };
 }
-const BADGES = [
-  ['steady', '🐢', 'Steady pace', '3-week trend inside 0.5–1%/week', g => g.steady],
-  ['half', '🎯', 'Halfway there', 'Half way from your first weight to your goal', g => g.half],
-  ['goal', '🏆', 'Goal weight', '7-day average at your goal', g => g.goal],
-  ['smart', '🧠', 'Listened to your body', 'Lowered the load or stopped because of pain', g => g.smart],
-  ['graduate', '🎓', 'Program graduate', 'Finish the top of a rehab program pain-free', g => g.graduate],
-  ['measured', '📏', 'Measured', 'Max pull test with both hands', g => g.maxHands.has('L') && g.maxHands.has('R'), g => [g.maxHands.has('L') + g.maxHands.has('R'), 2]],
-  ['flash', '⚡', 'Flash!', 'Flash a Kilter climb', g => g.flash],
-  ['hex', '⬡', 'Well-rounded', 'Tagged sends on all 6 hexagon axes', g => g.hexAll],
-  ['board-pb', '📈', 'New board level', 'Your 90-day level beats the 90 days before', g => g.boardPB],
-  ['grade-6a', '🥇', 'All-round 6a', 'Hexagon average (3+ styles) reaches 6a', g => g.grade != null && g.grade >= 6],
-  ['grade-7a', '👑', 'All-round 7a', 'Hexagon average (3+ styles) reaches 7a', g => g.grade != null && g.grade >= 12],
-  ['lv-10', '🎖️', 'Dedicated', 'Reach account level 10', g => g.L >= 10, g => [g.L, 10]],
-  ['lv-25', '🏵️', 'Devoted', 'Reach account level 25', g => g.L >= 25, g => [g.L, 25]]
-];
-const HIDDEN = [
-  ['owl', '🦉', 'Night owl', 'Logged something between midnight and 5 am', g => g.owl],
-  ['early', '🌅', 'Early bird', 'Weigh-in saved between 4 and 7 am', g => g.early],
-  ['perfect', '💎', 'Perfect day', 'Weigh-in, rehab (or planned rest) and push mission on the same day', g => g.perfect],
-  ['zen', '🧘', 'Zen grip', 'A full rehab session with 95%+ of the time in the zone', g => g.zen],
-  ['flashflood', '🌊', 'Flash flood', '3 Kilter flashes in one day', g => g.flashflood],
-  ['comeback', '🔄', 'Comeback', 'Back to logging after a break of a week or more', g => g.comeback],
-  ['patience', '⏳', 'Patience', '10 rehab sessions in a row with full rest between them', g => g.patience],
-  ['painfree', '🕊️', 'Pain-free week', '7 rehab sessions in a row at 0/10 pain', g => g.painfree],
-  ['fifty', '💯', 'Fifty', '50+ reps in one push mission', g => g.fifty],
-  ['upside', '🙃', 'Upside down', 'Unlock wall handstand push-ups', g => g.upside],
-  ['backboard', '🧗', 'Back on the board', 'Log a Kilter climb once your injury timeline allows easy climbing', g => g.backboard],
-  ['newyear', '🎆', 'Fresh start', 'Log something on January 1st', g => g.newyear],
-  ['bythebook', '📖', 'By the book', 'Warm up properly before a Max pull test', g => g.bythebook]
-];
-const RANKS = [['Iron', '#6e6e73'], ['Bronze', '#a0643c'], ['Silver', '#8f9ba8'], ['Gold', '#d4a017'], ['Platinum', '#23a99a'], ['Emerald', '#0f9d58'], ['Diamond', '#4f7cf0'], ['Master', '#9b59b6'], ['Grandmaster', '#d63031'], ['Challenger', '#f5b700']];
-const RANKED = [
-  ['scale', '⚖️', 'Scale streak', 'Best run of mornings in a row with a weigh-in', 'days', [7, 14, 30, 60, 100, 180, 365, 730, 1500, 10000], g => g.weigh.best],
-  ['streak', '🔥', 'Logging streak', 'Best run of days in a row with anything logged', 'days', [7, 14, 30, 60, 100, 180, 365, 730, 1500, 10000], g => g.act.best],
-  ['rehab', '🩹', 'Rehab sessions', 'Rehab program sessions completed', 'sessions', [1, 5, 10, 20, 35, 50, 75, 100, 150, 250], g => g.progCount],
-  ['push', '💪', 'Daily missions', 'Daily missions completed (push, shoulder, forearm)', 'missions', [1, 5, 10, 25, 50, 75, 100, 150, 250, 500], g => g.missionCount],
-  ['pushmax', '📏', 'Push-up max', 'Best strict push-ups in one set', 'reps', [10, 20, 30, 40, 50, 60, 70, 80, 90, 100], g => Math.max(0, ...pushTests().map(x => x.sets[0]))],
-  ['kilter', '🧗', 'Kilter climbs', 'Climbs logged', 'climbs', [10, 25, 50, 100, 200, 350, 500, 750, 1000, 2000], g => g.climbs],
-  ['honest', '📝', 'Honest reporter', 'Next-morning pain ratings', 'ratings', [3, 7, 10, 20, 30, 45, 60, 90, 120, 200], g => g.painAfter],
-  ['sym', '🤝', 'Symmetry', 'Injured hand vs the other, same grip', '%', [70, 75, 80, 85, 90, 92, 94, 96, 98, 100], g => Math.floor((g.sym || 0) * 100)]
-];
-function tierOf(v, th) { let t = -1; th.forEach((x, i) => { if (v >= x) t = i; }); return t; }
-function rankCardHTML(r) {
-  const has = r.t >= 0, R = has ? RANKS[r.t] : null, nx = r.t + 1 < r.th.length ? r.th[r.t + 1] : null;
-  const lo = has ? r.th[r.t] : 0, pct = nx ? Math.max(0, Math.min(100, (r.v - lo) / (nx - lo) * 100)) : 100;
-  return `<div class="rankcard"><div class="emb ${has ? '' : 'none'} ${r.t === 9 ? 'chall' : ''}" style="--c:${R ? R[1] : '#9aa3ae'}">${r.icon}</div>
-    <div style="flex:1;min-width:0"><span class="rn" style="color:${R ? R[1] : 'var(--muted)'}">${has ? R[0] : 'Unranked'}</span><b>${r.name}</b>
-    <small>${r.v.toLocaleString('en-US')}${r.unit === '%' ? '%' : ' ' + (r.v === 1 ? r.unit.replace(/s$/, '') : r.unit)}${nx ? ' · ' + nx.toLocaleString('en-US') + ' for ' + RANKS[r.t + 1][0] : ' · top rank!'}</small>
-    <div class="bprog"><div style="width:${pct}%;background:${nx ? RANKS[r.t + 1][1] : R[1]}"></div></div></div></div>`;
+function refreshOutdoor() {
+  const all = DB.outdoor || [], kind = $('#oChartKind').value, sends = all.filter(c => c.result !== 'project');
+  const mine = sends.filter(c => kind === 'boulder' ? isBoulder(c.type) : !isBoulder(c.type)), list = kind === 'boulder' ? FONT : FRENCH;
+  const cv = $('#oChart');
+  if (!mine.length) drawChart(cv, { xMin: 0, xMax: 1, yMin: 0, yMax: 1, xTicks: [], yTicks: [], series: [], empty: kind === 'boulder' ? 'No boulder sends yet' : 'No rope sends yet' });
+  else {
+    const pts = mine.map(c => [Date.parse(c.date + 'T12:00:00'), c.grade]).sort((a, b) => a[0] - b[0]);
+    const month = {}; mine.forEach(c => { const m = c.date.slice(0, 7); if (!month[m] || c.grade > month[m].grade || (c.grade === month[m].grade && c.date < month[m].date)) month[m] = c; });
+    const line = Object.keys(month).sort().map(m => [Date.parse(month[m].date + 'T12:00:00'), month[m].grade]);
+    let xMin = pts[0][0], xMax = pts[pts.length - 1][0]; if (xMax - xMin < 30 * 864e5) { xMin -= 15 * 864e5; xMax += 15 * 864e5; }
+    const gs = mine.map(c => c.grade), yMin = Math.max(0, Math.min(...gs) - 1), yMax = Math.min(list.length - 1, Math.max(...gs) + 1);
+    const step = Math.max(1, Math.ceil((yMax - yMin) / 6)), yTicks = []; for (let g = yMin; g <= yMax; g += step) yTicks.push([g, list[g]]);
+    drawChart(cv, { xMin, xMax, yMin, yMax, yTicks, xTicks: dateTicks(xMin, xMax, 4), series: [{ points: line, color: cssVar('--accent'), width: 2.5 }, { points: pts, color: cssVar('--accent'), noLine: true, dots: true, r: 3 }] });
+  }
+  const best = (f, scale) => { const x = sends.filter(f); if (!x.length) return '—'; const g = Math.max(...x.map(c => c.grade)); return scale[g]; };
+  const since = addDays(todayStr(), -90);
+  let h = statHTML('Hardest boulder', best(c => isBoulder(c.type), FONT), '');
+  h += statHTML('Hardest route', best(c => !isBoulder(c.type), FRENCH), '');
+  h += statHTML('Best onsight', best(c => !isBoulder(c.type) && c.result === 'onsight', FRENCH), '');
+  h += statHTML('Sends (90 days)', sends.filter(c => c.date >= since).length, '');
+  $('#oStats').innerHTML = h;
+  const rows = [...all].sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+  $('#oTable').innerHTML = !rows.length ? '<p class="muted">No outdoor climbs logged yet.</p>' :
+    '<table><thead><tr><th>Date</th><th>Type</th><th>Climb</th><th>Grade</th><th>Result</th><th></th></tr></thead><tbody>' +
+    rows.slice(0, 300).map(c => `<tr><td>${new Date(c.date + 'T12:00:00').toLocaleDateString('en-US')}</td><td>${OTYPE[c.type] || c.type}</td><td><span class="notr">${esc(c.name || '—')}</span>${c.crag ? '<br><span class="muted notr" style="font-size:12px">' + esc(c.crag) + '</span>' : ''}</td><td><b>${oGradeLabel(c.type, c.grade)}</b></td><td>${ORES[c.result] || ''}${c.tries > 1 ? ' · ' + c.tries + ' tries' : ''}</td>
+      <td style="white-space:nowrap"><button class="small" data-oedit="${c.id}">Edit</button> <button class="small" data-odel="${c.id}">Delete</button></td></tr>`).join('') + '</tbody></table>';
 }
 
 /* ================= push missions ================= */
@@ -2600,6 +2823,7 @@ function onMissionClick(e) {
   }
 }
 
+/* ================= test calendar ================= */
 const TNAME = { max: 'Max pull', cf: 'Critical force', endurance: 'Endurance hold' };
 // Test plan, in weeks from the profile's first Saturday: CF baseline, then Max every 2 weeks during the first block, Endurance every 4, CF again in week 7;
 // afterwards Max every 4 weeks, Endurance every 4, CF every 8. Injured-hand CF/Endurance wait for the full-climbing date (see requiredHands).
@@ -2637,6 +2861,206 @@ function renderTestCal() {
     return `<tr><td><b>${wday(t.date)}</b>${t.date === todayStr() ? ' <span style="color:#7c3aed">· today</span>' : ''}</td><td>${TNAME[t.type]}</td><td>${hs.length === 2 ? 'Both' : HAND[hs[0]] || '—'}${gated ? ` <span class="muted" style="font-size:12px">(${HAND[inj.hand].toLowerCase()} only if ${hs.length === 2 ? 'climbing is pain-free' : 'pain-free in full climbing'})</span>` : ''}</td><td>${testDone(t.date, t) ? '✅' : ''}</td></tr>`;
   }).join('') + '</tbody></table>';
 }
+
+/* ================= game layer: XP, levels, badges, ranks ================= */
+const LEVEL_NAMES = GRADES;
+const xpNeed = L => 25 * (L - 1) * (L - 1) + 75 * (L - 1);   // cumulative XP to reach level L
+function levelOf(xp) { let L = 1; while (xp >= xpNeed(L + 1)) L++; return L; }
+function climbGrade() {
+  const h = axisScores(dayNum(todayStr())), scored = STYLES.filter(([k]) => h[k].score != null);
+  if (scored.length >= 3) return { g: mean(scored.map(([k]) => h[k].score)), kind: 'ALL-ROUND', n: scored.length };
+  if (h._overall != null) return { g: h._overall, kind: 'BOARD', n: scored.length };
+  return { g: null, kind: 'UNRATED', n: 0 };
+}
+const dayOf = iso => todayStr(new Date(iso));
+function streakFrom(days) {
+  const set = new Set(days); let cur = 0, best = 0, run = 0;
+  [...set].sort().forEach((d, i, a) => { run = i && dayNum(d) - dayNum(a[i - 1]) === 1 ? run + 1 : 1; best = Math.max(best, run); });
+  let d = todayStr(); if (!set.has(d)) d = addDays(d, -1);
+  while (set.has(d)) { cur++; d = addDays(d, -1); }
+  return { cur, best, today: set.has(todayStr()) };
+}
+function rehabHand() { const inj = activeInjury(); if (inj) return inj.hand; const p = DB.sessions.filter(s => s.type === 'program').sort(byDate).pop(); return p ? p.hand : null; }
+function nextRehab() {
+  const hand = rehabHand(); if (!hand) return null;
+  const st = progState(hand), prog = st.program, minH = prog === 'capacity' ? 6 : 44;
+  const list = DB.sessions.filter(s => s.type === 'program' && s.hand === hand && !s.painStop).sort(byDate);
+  const last = list[list.length - 1];
+  const today = list.filter(s => dayOf(s.date) === todayStr()).length;
+  const maxToday = prog === 'capacity' ? 2 : 1;
+  const nextAt = last ? Date.parse(last.date) + minH * 36e5 : 0;
+  return { hand, prog, last, doneToday: today, maxToday, nextAt, available: Date.now() >= nextAt && today < maxToday };
+}
+function gameEvents() {
+  const ev = [], add = (date, xp, label, kind) => ev.push({ date, xp, label, kind });
+  const wl = weightList();
+  wl.forEach(w => { add(w.date, 10, 'Morning weigh-in', 'weigh'); if (w.waist) add(w.date, 5, 'Waist measured', 'weigh'); });
+  const tests = {}, lastProg = {};
+  [...DB.sessions].filter(x => !x.derived).sort(byDate).forEach(s => {
+    const day = dayOf(s.date);
+    if (s.type === 'program') {
+      const prev = lastProg[s.hand], hrs = prev ? (Date.parse(s.date) - Date.parse(prev.date)) / 36e5 : Infinity;
+      const ok = hrs >= ((s.params && s.params.program) === 'capacity' ? 6 : 44);
+      if (s.painStop) add(day, 20, 'Stopped when it hurt: smart call', 'smart');
+      else if (!s.stopped) { add(day, ok ? 30 : 10, ok ? 'Rehab session' : 'Rehab session (too soon after the last one)', 'rehab'); lastProg[s.hand] = s; }
+      if ((s.adjustments || []).some(a => /^Pain/.test(a)) && !s.painStop) add(day, 5, 'Lowered the load for pain', 'smart');
+    } else if (s.type === 'warmup') {
+      tests['w' + day] = (tests['w' + day] || 0) + 1;
+      if (!s.stopped && tests['w' + day] <= 2) add(day, 5, 'Warm-up done', 'test');
+    } else {
+      tests[day] = (tests[day] || 0) + 1;
+      if (tests[day] <= 3) add(day, 15, (TESTS[s.type] ? TESTS[s.type].name : 'Test') + ' test', 'test');
+    }
+    if (s.pain && s.pain.during != null && ZONE(s.type)) add(day, 5, 'Pain rated', 'pain');
+    if (s.pain && s.pain.after != null) add(addDays(day, 1), 10, 'Next-morning pain rated', 'pain');
+  });
+  const perDay = {};
+  (DB.climbs || []).forEach(c => { perDay[c.date] = (perDay[c.date] || 0) + 1; if (perDay[c.date] <= 15) add(c.date, (c.styles || []).length ? 8 : 5, 'Kilter climb logged' + ((c.styles || []).length ? ' + tagged' : ''), 'climb'); });
+  (DB.outdoor || []).forEach(c => { perDay[c.date] = (perDay[c.date] || 0) + 1; if (perDay[c.date] <= 15) add(c.date, c.result === 'project' ? 5 : 8, 'Outdoor climb logged', 'climb'); });
+  (DB.missions || []).forEach(m => m.test ? add(m.date, 30, m.ex === 'pushtest' ? 'Push-up test: ' + m.sets[0] + ' reps' : 'Max test: ' + (EXERCISES[m.ex] ? EXERCISES[m.ex].name : m.ex), 'mission') : add(m.date, m.hit ? 25 : 15, (EXERCISES[m.ex] ? EXERCISES[m.ex].name : 'Push') + ' mission' + (m.hit ? ' (all sets hit)' : ''), 'mission'));
+  perfectDays().forEach(d => add(d, 20, 'Perfect day 💎', 'combo'));
+  [...new Set(DB.sessions.map(x => dayOf(x.date)))].forEach(d => testsOn(d).forEach(t => { if (testDone(d, t)) add(d, 20, 'Test day completed: ' + TNAME[t.type], 'test'); }));
+  const wd = new Set(wl.map(w => w.date)), td = new Set(ev.filter(e => ['rehab', 'test', 'climb', 'smart', 'mission'].includes(e.kind)).map(e => e.date));
+  [...wd].filter(d => td.has(d)).forEach(d => add(d, 15, 'Full day logged (weigh-in + training)', 'combo'));
+  return ev.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+}
+function symmetry() {
+  const inj = activeInjury() || DB.injuries[DB.injuries.length - 1];
+  const weak = inj ? inj.hand : null; let best = null;
+  const grips = [...new Set(DB.sessions.filter(s => s.type === 'max').map(s => s.grip))];
+  grips.forEach(g => {
+    const L = healthyBestMax('L', g), R = healthyBestMax('R', g); if (!L || !R) return;
+    const r = weak ? (weak === 'L' ? L / R : R / L) : Math.min(L, R) / Math.max(L, R);
+    best = best == null ? r : Math.max(best, r);
+  });
+  return best;
+}
+function gameState() {
+  const ev = gameEvents(), xp = ev.reduce((a, e) => a + e.xp, 0), L = levelOf(xp), cg = climbGrade();
+  const act = streakFrom(ev.map(e => e.date)), weigh = streakFrom(weightList().map(w => w.date));
+  const prog = DB.sessions.filter(s => s.type === 'program');
+  const wl = weightList(), goal = +DB.settings.goalKg || null, a7 = avg7(wl), cur = a7.length ? a7[a7.length - 1][1] : null;
+  const rate = weeklyRate(wl);
+  const today = dayNum(todayStr()), hexNow = axisScores(today), hexPrev = axisScores(today - 90);
+  const sym = symmetry();
+  const g = {
+    xp, L, ev, act, weigh, sym, cg, grade: cg.kind === 'ALL-ROUND' ? Math.floor(cg.g + 1e-9) : null,
+    weighCount: wl.length, progCount: prog.filter(s => !s.stopped).length,
+    smart: prog.some(s => s.painStop || (s.adjustments || []).some(a => /^Pain/.test(a))),
+    painAfter: DB.sessions.filter(s => s.pain && s.pain.after != null).length,
+    graduate: prog.some(s => s.rec && /top of this program/.test(s.rec.why)),
+    maxHands: new Set(DB.sessions.filter(s => s.type === 'max').map(s => s.hand)),
+    climbs: (DB.climbs || []).length, flash: (DB.climbs || []).some(c => c.result === 'flash'),
+    hexAll: STYLES.every(([k]) => hexNow[k].score != null),
+    boardPB: hexNow._overall != null && hexPrev._overall != null && hexNow._overall > hexPrev._overall,
+    steady: rate != null && cur && -rate / cur * 100 >= 0.5 && -rate / cur * 100 <= 1,
+    half: goal && wl.length && cur != null && wl[0].kg > goal && (wl[0].kg - cur) >= (wl[0].kg - goal) / 2,
+    goal: goal && cur != null && cur <= goal
+  };
+  Object.assign(g, hiddenFacts(ev));
+  g.missionCount = (DB.missions || []).length;
+  g.badges = BADGES.map(([id, icon, name, desc, test, prog]) => ({ id, icon, name, desc, earned: !!test(g), progress: prog ? prog(g) : null }));
+  g.hidden = HIDDEN.map(([id, icon, name, desc, test]) => ({ id, icon, name, desc, earned: !!test(g), hidden: true }));
+  g.ranked = RANKED.map(([id, icon, name, desc, unit, th, val]) => { const v = val(g) || 0, t = tierOf(v, th); return { id, icon, name, desc, unit, th, v, t }; });
+  g.earnedCount = g.badges.concat(g.hidden).filter(b => b.earned).length;
+  g.totalCount = g.badges.length + g.hidden.length;
+  return g;
+}
+function perfectDays() {
+  const wd = new Set((DB.weights || []).map(w => w.date)), md = new Set((DB.missions || []).map(m => m.date));
+  const rd = new Set(DB.sessions.filter(s => s.type === 'program' && !s.stopped).map(s => dayOf(s.date)));
+  const needRehab = !!activeInjury();
+  const days = new Set([...wd].filter(d => (md.has(d) || isRecoveryDay(d)) && (!needRehab || rd.has(d) || restDayOK(d))));
+  return [...days];
+}
+function restDayOK(d) {
+  const hand = rehabHand(); if (!hand) return true;
+  const prev = DB.sessions.filter(s => s.type === 'program' && s.hand === hand && !s.stopped && dayOf(s.date) < d).sort(byDate).pop();
+  if (!prev) return false;
+  const minH = prev.params && prev.params.program === 'capacity' ? 6 : 44;
+  return Date.parse(d + 'T23:59:00') < Date.parse(prev.date) + minH * 36e5;
+}
+const hourOf = iso => iso ? new Date(iso).getHours() : null;
+function hiddenFacts(ev) {
+  const prog = DB.sessions.filter(s => s.type === 'program' && !s.stopped).sort(byDate);
+  const stamps = DB.sessions.map(s => s.date).concat((DB.missions || []).map(m => m.ts), (DB.weights || []).map(w => w.ts)).filter(Boolean);
+  let patience = 0, run = 0, last = null, pf = 0, prun = 0;
+  prog.forEach(s => {
+    const ok = !last || (Date.parse(s.date) - Date.parse(last.date)) / 36e5 >= (s.params && s.params.program === 'capacity' ? 6 : 44);
+    run = ok ? run + 1 : 1; patience = Math.max(patience, run); last = s;
+    prun = s.pain && s.pain.during === 0 ? prun + 1 : 0; pf = Math.max(pf, prun);
+  });
+  const flashes = {}; (DB.climbs || []).forEach(c => { if (c.result === 'flash') flashes[c.date] = (flashes[c.date] || 0) + 1; });
+  const days = [...new Set(ev.map(e => e.date))].sort();
+  const inj = DB.injuries.find(i => SCHOFFL[i.grade] && i.date);
+  const easyDay = inj ? addDays(inj.date, SCHOFFL[inj.grade].easy[0] * 7) : null;
+  return {
+    owl: stamps.some(t => hourOf(t) < 5),
+    early: (DB.weights || []).some(w => w.ts && hourOf(w.ts) >= 4 && hourOf(w.ts) < 7),
+    perfect: perfectDays().length > 0,
+    zen: prog.some(s => s.metrics && s.metrics.inZone >= 95 && (s.metrics.repsDone || 0) >= (s.metrics.repsPlanned || 1)),
+    flashflood: Object.values(flashes).some(n => n >= 3),
+    comeback: days.some((d, i) => i && dayNum(d) - dayNum(days[i - 1]) >= 8),
+    patience: patience >= 10, painfree: pf >= 7,
+    fifty: (DB.missions || []).some(m => EXERCISES[m.ex] && !EXERCISES[m.ex].area && EXERCISES[m.ex].unit !== 's' && m.sets.reduce((a, b) => a + b, 0) >= 50),
+    upside: mState().rung >= LADDER.indexOf('hspu'),
+    backboard: !!easyDay && (DB.climbs || []).some(c => c.date >= easyDay),
+    newyear: days.some(d => d.endsWith('-01-01')),
+    bythebook: DB.sessions.some(m => m.type === 'max' && DB.sessions.some(w => w.type === 'warmup' && !w.stopped && dayOf(w.date) === dayOf(m.date) && w.date < m.date))
+  };
+}
+const BADGES = [
+  ['steady', '🐢', 'Steady pace', '3-week trend inside 0.5–1%/week', g => g.steady],
+  ['half', '🎯', 'Halfway there', 'Half way from your first weight to your goal', g => g.half],
+  ['goal', '🏆', 'Goal weight', '7-day average at your goal', g => g.goal],
+  ['smart', '🧠', 'Listened to your body', 'Lowered the load or stopped because of pain', g => g.smart],
+  ['graduate', '🎓', 'Program graduate', 'Finish the top of a rehab program pain-free', g => g.graduate],
+  ['measured', '📏', 'Measured', 'Max pull test with both hands', g => g.maxHands.has('L') && g.maxHands.has('R'), g => [g.maxHands.has('L') + g.maxHands.has('R'), 2]],
+  ['flash', '⚡', 'Flash!', 'Flash a Kilter climb', g => g.flash],
+  ['hex', '⬡', 'Well-rounded', 'Tagged sends on all 6 hexagon axes', g => g.hexAll],
+  ['board-pb', '📈', 'New board level', 'Your 90-day level beats the 90 days before', g => g.boardPB],
+  ['grade-6a', '🥇', 'All-round 6a', 'Hexagon average (3+ styles) reaches 6a', g => g.grade != null && g.grade >= 6],
+  ['grade-7a', '👑', 'All-round 7a', 'Hexagon average (3+ styles) reaches 7a', g => g.grade != null && g.grade >= 12],
+  ['lv-10', '🎖️', 'Dedicated', 'Reach account level 10', g => g.L >= 10, g => [g.L, 10]],
+  ['lv-25', '🏵️', 'Devoted', 'Reach account level 25', g => g.L >= 25, g => [g.L, 25]]
+];
+const HIDDEN = [
+  ['owl', '🦉', 'Night owl', 'Logged something between midnight and 5 am', g => g.owl],
+  ['early', '🌅', 'Early bird', 'Weigh-in saved between 4 and 7 am', g => g.early],
+  ['perfect', '💎', 'Perfect day', 'Weigh-in, rehab (or planned rest) and push mission on the same day', g => g.perfect],
+  ['zen', '🧘', 'Zen grip', 'A full rehab session with 95%+ of the time in the zone', g => g.zen],
+  ['flashflood', '🌊', 'Flash flood', '3 Kilter flashes in one day', g => g.flashflood],
+  ['comeback', '🔄', 'Comeback', 'Back to logging after a break of a week or more', g => g.comeback],
+  ['patience', '⏳', 'Patience', '10 rehab sessions in a row with full rest between them', g => g.patience],
+  ['painfree', '🕊️', 'Pain-free week', '7 rehab sessions in a row at 0/10 pain', g => g.painfree],
+  ['fifty', '💯', 'Fifty', '50+ reps in one push mission', g => g.fifty],
+  ['upside', '🙃', 'Upside down', 'Unlock wall handstand push-ups', g => g.upside],
+  ['backboard', '🧗', 'Back on the board', 'Log a Kilter climb once your injury timeline allows easy climbing', g => g.backboard],
+  ['newyear', '🎆', 'Fresh start', 'Log something on January 1st', g => g.newyear],
+  ['bythebook', '📖', 'By the book', 'Warm up properly before a Max pull test', g => g.bythebook]
+];
+const RANKS = [['Iron', '#6e6e73'], ['Bronze', '#a0643c'], ['Silver', '#8f9ba8'], ['Gold', '#d4a017'], ['Platinum', '#23a99a'], ['Emerald', '#0f9d58'], ['Diamond', '#4f7cf0'], ['Master', '#9b59b6'], ['Grandmaster', '#d63031'], ['Challenger', '#f5b700']];
+const RANKED = [
+  ['scale', '⚖️', 'Scale streak', 'Best run of mornings in a row with a weigh-in', 'days', [7, 14, 30, 60, 100, 180, 365, 730, 1500, 10000], g => g.weigh.best],
+  ['streak', '🔥', 'Logging streak', 'Best run of days in a row with anything logged', 'days', [7, 14, 30, 60, 100, 180, 365, 730, 1500, 10000], g => g.act.best],
+  ['rehab', '🩹', 'Rehab sessions', 'Rehab program sessions completed', 'sessions', [1, 5, 10, 20, 35, 50, 75, 100, 150, 250], g => g.progCount],
+  ['push', '💪', 'Daily missions', 'Daily missions completed (push, shoulder, forearm)', 'missions', [1, 5, 10, 25, 50, 75, 100, 150, 250, 500], g => g.missionCount],
+  ['pushmax', '📏', 'Push-up max', 'Best strict push-ups in one set', 'reps', [10, 20, 30, 40, 50, 60, 70, 80, 90, 100], g => Math.max(0, ...pushTests().map(x => x.sets[0]))],
+  ['kilter', '🧗', 'Kilter climbs', 'Climbs logged', 'climbs', [10, 25, 50, 100, 200, 350, 500, 750, 1000, 2000], g => g.climbs],
+  ['honest', '📝', 'Honest reporter', 'Next-morning pain ratings', 'ratings', [3, 7, 10, 20, 30, 45, 60, 90, 120, 200], g => g.painAfter],
+  ['sym', '🤝', 'Symmetry', 'Injured hand vs the other, same grip', '%', [70, 75, 80, 85, 90, 92, 94, 96, 98, 100], g => Math.floor((g.sym || 0) * 100)]
+];
+function tierOf(v, th) { let t = -1; th.forEach((x, i) => { if (v >= x) t = i; }); return t; }
+function rankCardHTML(r) {
+  const has = r.t >= 0, R = has ? RANKS[r.t] : null, nx = r.t + 1 < r.th.length ? r.th[r.t + 1] : null;
+  const lo = has ? r.th[r.t] : 0, pct = nx ? Math.max(0, Math.min(100, (r.v - lo) / (nx - lo) * 100)) : 100;
+  return `<div class="rankcard"><div class="emb ${has ? '' : 'none'} ${r.t === 9 ? 'chall' : ''}" style="--c:${R ? R[1] : '#9aa3ae'}">${r.icon}</div>
+    <div style="flex:1;min-width:0"><span class="rn" style="color:${R ? R[1] : 'var(--muted)'}">${has ? R[0] : 'Unranked'}</span><b>${r.name}</b>
+    <small>${r.v.toLocaleString('en-US')}${r.unit === '%' ? '%' : ' ' + (r.v === 1 ? r.unit.replace(/s$/, '') : r.unit)}${nx ? ' · ' + nx.toLocaleString('en-US') + ' for ' + RANKS[r.t + 1][0] : ' · top rank!'}</small>
+    <div class="bprog"><div style="width:${pct}%;background:${nx ? RANKS[r.t + 1][1] : R[1]}"></div></div></div></div>`;
+}
+
+/* ================= game: quests, player card, trophies ================= */
 function questList(g) {
   const q = [], td = todayStr();
   const weighed = (DB.weights || []).some(w => w.date === td);
@@ -2676,7 +3100,6 @@ function bindQuests(el, q) {
     else if (x.go.startsWith('pain:')) { const s = DB.sessions.find(z => z.id === x.go.slice(5)); if (s) { switchView('history'); showSession(s, 'detail'); } }
   };
 }
-let lastGame = null;
 function renderPlayer(g) {
   const L = g.L, base = xpNeed(L), next = xpNeed(L + 1), pct = (g.xp - base) / (next - base) * 100;
   const cg = g.cg, gtxt = cg.g != null ? GRADES[Math.max(0, Math.min(GRADES.length - 1, Math.floor(cg.g + 1e-9)))] : '?';
@@ -2742,6 +3165,7 @@ function celebrate(big, title, sub) {
   o.onclick = e => { if (e.target === o || e.target.tagName === 'BUTTON') o.remove(); };
   document.body.appendChild(o);
 }
+let lastGame = null;
 let gameTimer = null;
 function scheduleGame() { clearTimeout(gameTimer); gameTimer = setTimeout(runGame, 60); }
 function runGame(silent) {
@@ -2794,110 +3218,7 @@ function initGame() {
   window.addEventListener('focus', checkNewDay);
 }
 
-/* ================= UI wiring ================= */
-function renderTestPicker() {
-  if (TESTS[DB.settings.test] && TESTS[DB.settings.test].hidden) DB.settings.test = 'program';
-  $('#testPicker').innerHTML = Object.entries(TESTS).filter(([, v]) => !v.hidden).map(([k, v]) => `<button data-test="${k}" class="${k === DB.settings.test ? 'active' : ''}">${v.name}</button>`).join('');
-  const t = TESTS[DB.settings.test], p = getParams(DB.settings.test);
-  $('#testDesc').textContent = t.desc;
-  $('#testParams').innerHTML = t.params.map(([k, l]) => `<div><label>${l}<input type="number" min="${DB.settings.test === 'warmup' ? 0 : 1}" step="1" data-param="${k}" value="${p[k]}"></label></div>`).join('');
-  $('#testParams').classList.toggle('hidden', !t.params.length);
-  renderHelper(); updateWarn(); renderProgram(); renderWarmup(); renderRehabMax(); renderIsoNote();
-}
-function injLabel(i) { return i ? `${HAND[i.hand]} ${i.finger.toLowerCase()} finger · ${i.struct}${i.grade ? ' · grade ' + i.grade : ''}` : ''; }
-function daysSince(d) { return Math.floor((Date.now() - new Date(d + 'T12:00:00').getTime()) / 864e5); }
-let startArmed = false;
-function riskyTest(h = $('#hand').value) {
-  const inj = activeInjury();
-  return !!(inj && h === inj.hand && (['cf', 'repeaters'].includes(DB.settings.test) || (DB.settings.test === 'max' && !rehabMaxOn(h))));
-}
-const RMAX = { attempts: 2, work: 7, rest: 120, ramp: 3, maxRise: 40 };
-function rehabMaxOn(h = $('#hand').value) { const inj = activeInjury(); return !!(inj && h === inj.hand && !DB.settings.rehabMaxOff); }
-function renderRehabMax() {
-  const box = $('#rehabMaxBox'), inj = activeInjury();
-  const show = DB.settings.test === 'max' && inj && $('#hand').value === inj.hand;
-  box.classList.toggle('hidden', !show);
-  const on = !DB.settings.rehabMaxOff, gp = getParams('max');
-  if (DB.settings.test === 'max') $$('#testParams input').forEach(i => { const k = i.dataset.param, lock = !!(show && on); i.disabled = lock || !!T; i.value = lock ? RMAX[k] : gp[k]; });
-  if (!show) return;
-  box.innerHTML = `<label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px"><input type="checkbox" id="rehabMaxChk" ${on ? 'checked' : ''}> <b>🩹 Pain-free max (rehab)</b></label>` +
-    (on ? `<div style="font-size:13px;margin-top:4px">Set automatically for your injured hand: <b>2 attempts × 7 s</b> (3 s slow build-up, then hold), <b>2 min rest</b>. It beeps if you pull too fast, and tapping discomfort 3+ stops the test. The result becomes your Rehab program max.</div>`
-      : `<div style="font-size:13px;margin-top:4px;color:var(--danger)">Off: a normal all-out max test on your injured hand.</div>`);
-  $('#rehabMaxChk').onchange = e => { DB.settings.rehabMaxOff = !e.target.checked; save(); renderRehabMax(); updateWarn(); };
-}
-function rehabMaxResultHTML(s) {
-  const st = progState(s.hand), rec = st.rec[st.program];
-  return `<div class="rec"><b>Pain-free max: ${fmt(s.metrics.peak)} kg</b> (${esc(s.grip)}), saved as your Rehab program max.` +
-    (s.painStop ? ' Stopped for discomfort, so this is the best pull before it.' : '') +
-    (s.fastWarns ? ` <span style="color:var(--rest)">You pulled too fast ${s.fastWarns}× – build up slower next time.</span>` : '') +
-    (rec && rec.advance ? ` <button class="small primary" data-gotest-prog="${rec.advance}">Switch to ${PROGRAMS[rec.advance].name}</button>` : ` <button class="small" data-gotest-prog="">Open Rehab program</button>`) + '</div>';
-}
-function updateWarn() {
-  startArmed = false;
-  const b = $('#btnStart'); b.textContent = 'Start test'; b.classList.replace('danger', 'primary');
-  const w = $('#injWarn'), inj = activeInjury();
-  if (riskyTest()) {
-    w.innerHTML = `<b>This is your injured hand</b> (${esc(injLabel(inj))}). All-out tests put high load on the pulleys, especially in crimp grips. Consider <b>Rehab isometrics</b> in open hand. Press Start twice to run it anyway.`;
-    w.classList.remove('hidden');
-  } else if (inj && $('#hand').value === inj.hand && /crimp/i.test($('#grip').value)) {
-    w.innerHTML = `<b>Injured hand in a crimp grip.</b> Crimping loads the A2 pulley much more than open hand.${inj.limit ? ' Load-limit alarm: ' + inj.limit + ' kg.' : ''}`;
-    w.classList.remove('hidden');
-  } else w.classList.add('hidden');
-}
-function renderHelper() {
-  const el = $('#rehabHelper');
-  if (DB.settings.test !== 'rehab') { el.classList.add('hidden'); return; }
-  el.classList.remove('hidden');
-  const inj = activeInjury(), hand = $('#hand').value, grip = curGrip();
-  const other = inj ? (inj.hand === 'L' ? 'R' : 'L') : (hand === 'L' ? 'R' : hand === 'R' ? 'L' : null);
-  const best = other ? healthyBestMax(other, grip) : null;
-  if (!other) { el.innerHTML = 'Pick Left or Right to get load suggestions from your other hand.'; return; }
-  if (!best) { el.innerHTML = `Tip: do a <b>Max pull</b> with your ${HAND[other].toLowerCase()} hand in <b>${esc(grip)}</b> to get target suggestions as a % of your healthy hand.`; return; }
-  el.innerHTML = `${HAND[other]}-hand best max pull (${esc(grip)}): <b>${fmt(best)} kg</b>. Set target to:<br>` +
-    [20, 30, 40, 50, 60, 70, 80].map(p => `<button class="small" data-pct="${p}">${p}% · ${fmt(best * p / 100)} kg</button>`).join('');
-  el.querySelectorAll('[data-pct]').forEach(b => b.onclick = () => {
-    const v = Math.round(best * b.dataset.pct / 100 * 2) / 2;
-    DB.settings.params.rehab = DB.settings.params.rehab || {}; DB.settings.params.rehab.target = v; save(); renderTestPicker();
-    toast('Target set to ' + v + ' kg');
-  });
-}
-function renderBanner() {
-  const inj = activeInjury(), b = $('#injBanner');
-  if (!inj) { b.classList.add('hidden'); return; }
-  const d = inj.date ? daysSince(inj.date) : null;
-  b.innerHTML = `<div><b>Rehab mode:</b> ${esc(injLabel(inj))}${d != null && d >= 0 ? ` · day ${d} (week ${Math.floor(d / 7) + 1})` : ''}${inj.limit ? ` · load-limit alarm at ${inj.limit} kg` : ''}</div><span><button class="small" id="btnInjTape">🩹 How to tape</button> <button class="small" id="btnInjSettings">Edit</button></span>`;
-  const sg = SCHOFFL[inj.grade];
-  if (!sg) b.innerHTML += `<div style="width:100%;font-size:14px" class="muted">Set the grade in Settings to see Schöffl's return-to-climbing timeline.</div>`;
-  else if (d != null && d >= 0) {
-    const w = d / 7, e0 = sg.easy[0], f0 = sg.full[0], f1 = sg.full[sg.full.length - 1];
-    const wk = a => a.length > 1 ? 'weeks ' + a[0] + '–' + a[1] : 'week ' + a[0];
-    let phase;
-    if (w < e0) phase = `rehab loading only for now · easy climbing from ${wk(sg.easy)} (in ${e0 * 7 - d} days)`;
-    else if (w < f0) phase = `<b>easy climbing allowed</b> (with tape) · full climbing from ${wk(sg.full)} (in ${f0 * 7 - d} days)`;
-    else if (w < f1) phase = `<b>full climbing window</b> (${wk(sg.full)}) · build up gradually, only if pain-free`;
-    else phase = `past the guideline's full-climbing time · return fully if pain-free and your ${HAND[inj.hand].toLowerCase()} hand is close to your ${(inj.hand === 'L' ? HAND.R : HAND.L).toLowerCase()}`;
-    b.innerHTML += `<div style="width:100%;font-size:14px"><b>Schöffl guideline, grade ${inj.grade}:</b> ${phase}. Tape: ${sg.tape}.</div>`;
-  }
-  const pend = DB.sessions.filter(s => (s.injury || s.type === 'program') && (!s.pain || s.pain.after == null) && Date.now() - new Date(s.date).getTime() > 8 * 36e5 && Date.now() - new Date(s.date).getTime() < 72 * 36e5).sort(byDate).pop();
-
-  b.classList.remove('hidden');
-  $('#btnInjSettings').onclick = () => switchView('settings');
-  $('#btnInjTape').onclick = () => switchView('taping');
-
-}
-function renderInjuries() {
-  const rows = [...DB.injuries].sort((a, b) => (b.date || '') < (a.date || '') ? -1 : 1);
-  $('#injList').innerHTML = rows.length ? '<table><thead><tr><th>Injury</th><th>Date</th><th>Limit</th><th>Status</th><th></th></tr></thead><tbody>' + rows.map(i => {
-    const active = i.id === DB.settings.activeInjury && !i.healed;
-    return `<tr><td>${esc(injLabel(i))}${i.notes ? '<br><span class="muted" style="font-size:12px">' + esc(i.notes) + '</span>' : ''}</td>
-      <td>${i.date || '—'}</td>
-      <td><input type="number" min="0" step="0.5" style="width:80px;margin:0" data-inj-limit="${i.id}" value="${i.limit || ''}" placeholder="—"></td>
-      <td>${i.healed ? 'Healed ' + i.healed : active ? '<b style="color:var(--rest)">Active</b>' : 'Inactive'}</td>
-      <td style="white-space:nowrap">${!i.healed && !active ? `<button class="small" data-inj-act="${i.id}">Set active</button> ` : ''}${!i.healed ? `<button class="small" data-inj-heal="${i.id}">Mark healed</button> ` : `<button class="small" data-inj-reopen="${i.id}">Reopen</button> `}<button class="small" data-inj-del="${i.id}">Delete</button></td></tr>`;
-  }).join('') + '</tbody></table>' : '<p class="muted">No injuries logged.</p>';
-  renderBanner(); updateWarn(); renderHelper();
-}
-/* ================= Ambient music (original 8-bit tunes, Web Audio) ================= */
+/* ================= ambient music (original 8-bit tunes, Web Audio) ================= */
 const MUSIC_KEY = 'fingerlab-music';
 const MUSIC = (() => { try { return Object.assign({ track: 'off', last: 'camp', vol: 40 }, JSON.parse(localStorage.getItem(MUSIC_KEY) || '{}')); } catch (e) { return { track: 'off', last: 'camp', vol: 40 }; } })();
 const saveMusic = () => { try { localStorage.setItem(MUSIC_KEY, JSON.stringify(MUSIC)); } catch (e) { } };
@@ -2976,6 +3297,45 @@ function musicSetVol() { if (MP.on && MP.master && actx) MP.master.gain.setTarge
 document.addEventListener('visibilitychange', musicSync);
 setInterval(musicSync, 500);
 
+/* ================= language picker and welcome screen ================= */
+function initLangPicker() {
+  const sel = $('#hdrLang');
+  sel.innerHTML = Object.entries(LANGS).map(([k, v]) => `<option value="${k}">🌐 ${v}</option>`).join('');
+  sel.value = LANG; sel.onchange = e => setLang(e.target.value);
+}
+function showWelcome() {
+  const o = document.createElement('div'); o.className = 'celebrate';
+  o.innerHTML = `<div class="cbox" style="max-width:420px;text-align:left">
+    <div style="display:flex;justify-content:flex-end"><select id="wlLang" class="notr" style="width:auto">${Object.entries(LANGS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
+    <div class="cbig" style="font-size:30px">Welcome 🧗</div>
+    <p class="muted" style="margin:6px 0 12px;font-size:14px">Track finger strength with a Tindeq Progressor, rehab injuries, log your weight and Kilter climbs, and level up while you do it. Everything stays in this browser on this device.</p>
+    <div class="params" style="grid-template-columns:70px 1fr;margin:0"><div><label>Icon<select id="wlEmoji"><option>🧗</option><option>🦍</option><option>🐐</option><option>🦎</option><option>🐒</option><option>🦅</option><option>🔥</option><option>⭐</option></select></label></div>
+      <div><label>Your name<input id="wlName" maxlength="24" placeholder="e.g. Ana"></label></div></div>
+    <div class="params" style="grid-template-columns:1fr;margin:8px 0"><div><label>Bodyweight (kg)<input id="wlBw" type="number" step="0.1" min="30" max="250" inputmode="decimal" placeholder="e.g. 72"></label></div></div>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px;margin:6px 0 10px"><input type="checkbox" id="wlInj"> I have a finger injury I want to rehab</label>
+    <div class="muted" style="font-size:13px;font-weight:600;margin-top:4px">What do you want to see? You can change it later in Settings.</div>
+    <div class="modlist" id="wlMods">${modChecks('wl_')}</div>
+    <div class="muted" style="font-size:13px;font-weight:600;margin-top:4px">Rest days (no daily mission)</div><div id="wlRest">${restChips('wl')}</div>
+    <div class="muted" style="font-size:13px;font-weight:600;margin-top:4px">Equipment at home (optional: adds shoulder and forearm missions)</div><div class="modlist" id="wlEq">${eqChecks('wl_')}</div>
+    <button class="primary big" id="wlGo">Let's go</button>
+    <div class="note">You need Chrome or Edge on a computer or Android phone to connect the Progressor. No device? Try <b>Demo mode</b>.</div></div>`;
+  document.body.appendChild(o);
+  bindRestChips($('#wlRest'), () => { renderRestSet(); renderMissions(true); });
+
+  $('#wlLang').value = LANG; $('#wlLang').onchange = e => { try { sessionStorage.setItem('pt-welcome', '1'); } catch (x) { } setLang(e.target.value); };
+  $('#wlGo').onclick = () => {
+    const name = $('#wlName').value.trim() || 'Me', bw = +$('#wlBw').value, inj = $('#wlInj').checked;
+    const pr = curProfile(); pr.name = name; pr.emoji = $('#wlEmoji').value; saveProfiles();
+    DB.settings.modules = {}; $$('#wlMods [data-mod]').forEach(c => DB.settings.modules[c.dataset.mod] = c.checked);
+    DB.settings.equip = {}; $$('#wlEq [data-eq]').forEach(c => DB.settings.equip[c.dataset.eq] = c.checked); renderEqSet(); renderMissions(true); applyModules(); renderModList();
+    if (bw >= 30 && bw <= 250) { DB.settings.bw = Math.round(bw * 10) / 10; $('#sBw').value = DB.settings.bw; }
+    save(); renderProfiles(); document.title = 'FingerLab · ' + name; o.remove();
+    if (inj) { switchView('settings'); setTimeout(() => $('#iHand').scrollIntoView({ behavior: 'smooth', block: 'center' }), 60); toast('Log your injury here to switch on rehab mode'); }
+    else toast('Connect your Progressor, or try Demo mode, to start');
+  };
+}
+
+/* ================= app shell: views and init ================= */
 function switchView(v) {
   $$('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.view === v));
   if (v === 'trophies') requestAnimationFrame(refreshTrophies);
@@ -3136,367 +3496,10 @@ function init() {
   reapplyRecs(); recomputeOldCF(); [...DB.sessions].sort(byDate).forEach(maybeDeriveMax); save(); renderProgram();
   initGame();
 }
-/* ================= move data between profiles ================= */
-function readProfileDB(id) { try { return readProfileData(id); } catch (e) { return null; } }
-function updateMoveBar(kind) {
-  const bar = $('#moveBar-' + kind); if (!bar) return;
-  const n = $$(`[data-sel="${kind}"]:checked`).length, others = PROFILES.list.filter(p => p.id !== PROFILES.active);
-  if (!n) { bar.classList.add('hidden'); return; }
-  bar.classList.remove('hidden');
-  const noun = kind === 'sessions' ? (n === 1 ? 'session' : 'sessions') : (n === 1 ? 'weigh-in' : 'weigh-ins');
-  bar.innerHTML = `<b>${n} ${noun} selected</b>` +
-    (kind === 'sessions' && n >= 2 ? ` <button class="small primary" data-docompare="1" ${n > 6 ? 'disabled title="Compare up to 6"' : ''}>📊 Compare</button>` : '') +
-    (kind === 'sessions' && n >= 2 && canMerge() ? ` <button class="small" data-domerge="1" title="Join them into one session">🔗 Merge</button>` : '') +
-    ` <button class="small" data-dodel="${kind}">🗑 Delete</button>` +
-    (others.length ? ` <span class="muted">·</span> move to <select data-moveto="${kind}">${others.map(p => `<option value="${p.id}">${p.emoji || '🧗'} ${esc(p.name)}</option>`).join('')}</select><button class="small" data-domove="${kind}">Move</button>` : '') +
-    ` <button class="small" data-clearsel="${kind}">Cancel</button>`;
-}
-function selSessions() { return $$('[data-sel="sessions"]:checked').map(i => DB.sessions.find(x => x.id === i.value)).filter(Boolean).sort(byDate); }
-function canMerge() { const l = selSessions(); return l.length >= 2 && l.every(x => x.type === 'warmup' || x.type === 'free') && new Set(l.map(x => x.type)).size === 1; }
-function mergeSelected(btn) {
-  const l = selSessions(); if (l.length < 2 || !canMerge()) return;
-  if (!btn.dataset.armed) { btn.dataset.armed = '1'; btn.textContent = `Merge ${l.length} into one? Tap again`; btn.classList.add('danger'); setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = '🔗 Merge'; btn.classList.remove('danger'); } }, 4000); return; }
-  const base = JSON.parse(JSON.stringify(l[0])); let off = 0, repN = 0;
-  base.trace = []; base.bands = []; base.reps = [];
-  l.forEach((x, i) => {
-    const tr = x.trace || [], last = tr.length ? tr[tr.length - 1][0] : 0;
-    tr.forEach(([t, f]) => base.trace.push([+(t + off).toFixed(2), f]));
-    (x.bands || []).forEach(([a, b]) => base.bands.push([+(a + off).toFixed(2), +(b + off).toFixed(2)]));
-    (x.reps || []).forEach(r => base.reps.push(Object.assign({}, r, { rep: ++repN })));
-    off += last + 5;
-  });
-  const lastS = l[l.length - 1];
-  base.metrics = Object.assign({}, base.metrics, {
-    peak: Math.max(...base.reps.map(r => r.peak || 0), 0), rfd: Math.max(...base.reps.map(r => r.rfd || 0), 0),
-    tut: base.reps.reduce((a, r) => a + (r.dur || 0), 0), repsDone: base.reps.length
-  });
-  if (base.type === 'free') { const act = base.trace.filter(p => p[1] > 2); base.metrics.mean = act.length ? mean(act.map(p => p[1])) : base.metrics.mean; base.metrics.dur = base.trace.length ? base.trace[base.trace.length - 1][0] : 0; }
-  base.stopped = !!lastS.stopped; if (lastS.remaining) base.remaining = lastS.remaining; else delete base.remaining;
-  base.merged = l.length; base.id = l[0].id;
-  const ids = new Set(l.map(x => x.id));
-  DB.sessions = DB.sessions.filter(x => !ids.has(x.id)); DB.sessions.push(base);
-  save(); refreshHistory(); updateMoveBar('sessions'); $('#detailCard').classList.add('hidden');
-  toast(`Merged ${l.length} sessions into one`);
-}
-function deleteSelected(kind, btn) {
-  const ids = new Set($$(`[data-sel="${kind}"]:checked`).map(i => i.value)); if (!ids.size) return;
-  if (!btn.dataset.armed) { btn.dataset.armed = '1'; btn.textContent = `Delete ${ids.size}? Tap again`; btn.classList.add('danger'); setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = '🗑 Delete'; btn.classList.remove('danger'); } }, 4000); return; }
-  if (kind === 'sessions') {
-    DB.sessions = DB.sessions.filter(x => !ids.has(x.id));
-    if (lastResultId && ids.has(lastResultId)) $('#resultCard').classList.add('hidden');
-    $('#detailCard').classList.add('hidden');
-    save(); refreshHistory();
-  } else {
-    DB.weights = DB.weights.filter(x => !ids.has(x.id)); syncBw(); save(); refreshWeight(); renderWeighBanner();
-  }
-  updateMoveBar(kind); toast(`Deleted ${ids.size}`);
-}
-const CMP_COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea', '#dc2626', '#0891b2'];
-function showCompare() {
-  const ids = $$('[data-sel="sessions"]:checked').map(i => i.value);
-  const list = ids.map(id => DB.sessions.find(x => x.id === id)).filter(Boolean).sort(byDate).slice(0, 6);
-  if (list.length < 2) return;
-  const types = [...new Set(list.map(x => x.type))];
-  const mdefs = types.length === 1 ? METRICS[types[0]] : [['peak', 'Peak force', 'kg', 1], ['pctBW', 'Peak / main', '% BW', 0], ['rfd', 'Peak RFD', 'kg/s', 0]];
-  const extra = [['rfd', 'Peak RFD', 'kg/s', 0], ['peak', 'Peak force', 'kg', 1]].filter(m => !mdefs.some(x => x[0] === m[0]));
-  const rowsDef = mdefs.concat(extra).filter(([k]) => list.some(x => x.metrics && x.metrics[k] != null));
-  const head = list.map((x, i) => `<th style="color:${CMP_COLORS[i]}">● ${new Date(x.date).toLocaleDateString('en-US', { day: 'numeric', month: 'short' })} ${new Date(x.date).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}<br><span class="muted" style="font-weight:500">${TESTS[x.type] ? TESTS[x.type].name : x.type} · ${HAND[x.hand] || ''} · ${esc(x.grip || '')}${x.edge ? ' ' + x.edge + ' mm' : ''}</span></th>`).join('');
-  const body = rowsDef.map(([k, l, u, d]) => {
-    const base = list[0].metrics[k];
-    return `<tr><td><b>${l}</b> <span class="muted">${u}</span></td>` + list.map((x, i) => {
-      const v = x.metrics[k];
-      const diff = i && v != null && base != null && base !== 0 ? (v - base) / Math.abs(base) * 100 : null;
-      return `<td><b>${fmt(v, d)}</b>${diff != null ? ` <span style="font-size:12px;color:${diff >= 0 ? 'var(--work)' : 'var(--danger)'}">${diff >= 0 ? '+' : ''}${fmt(diff, 0)}%</span>` : ''}</td>`;
-    }).join('') + '</tr>';
-  }).join('') + `<tr><td><b>Bodyweight</b> <span class="muted">kg</span></td>${list.map(x => `<td>${fmt(x.bw)}</td>`).join('')}</tr>` +
-    (list.some(x => x.pain && (x.pain.during != null || x.pain.after != null)) ? `<tr><td><b>Pain</b> <span class="muted">during / next day</span></td>${list.map(x => `<td>${x.pain && x.pain.during != null ? x.pain.during : '–'} / ${x.pain && x.pain.after != null ? x.pain.after : '–'}</td>`).join('')}</tr>` : '');
-  $('#detailCard').classList.remove('hidden');
-  $('#detailTitle').textContent = `Comparing ${list.length} sessions` + (types.length > 1 ? ' (different tests)' : '');
-  $('#detailRec').innerHTML = '';
-  $('#detailStats').innerHTML = `<div class="tablewrap" style="grid-column:1/-1"><table><thead><tr><th></th>${head}</tr></thead><tbody>${body}</tbody></table><div class="note">% = change compared with the first (oldest) session.</div></div>`;
-  $('#detailPain').innerHTML = '';
-  $('#detailReps').innerHTML = '';
-  requestAnimationFrame(() => {
-    const all = list.flatMap(x => x.trace || []);
-    const xMax = Math.max(1, ...all.map(p => p[0])), yMax = Math.max(10, ...all.map(p => p[1])) * 1.1;
-    drawChart($('#detailChart'), { xMin: 0, xMax, yMin: Math.min(0, ...all.map(p => p[1])), yMax, yLabel: 'kg', xFmt: x => x + 's',
-      series: list.map((x, i) => ({ points: x.trace || [], color: CMP_COLORS[i], width: 1.8 })) });
-  });
-  $('#detailCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
-function moveSelected(kind) {
-  if (T) { toast('Stop the current test first.'); return; }
-  const ids = new Set($$(`[data-sel="${kind}"]:checked`).map(i => i.value)), pid = $(`[data-moveto="${kind}"]`).value, prof = PROFILES.list.find(p => p.id === pid);
-  if (!ids.size || !prof) return;
-  const tgt = readProfileDB(pid) || { settings: { bw: 70, prep: 5, sound: true, test: 'max', hand: 'L', grip: 'Half crimp', edge: 20, params: {}, activeInjury: null }, sessions: [], injuries: [] };
-  ['sessions', 'weights', 'climbs', 'missions', 'injuries'].forEach(k => tgt[k] = tgt[k] || []);
-  let n = 0;
-  if (kind === 'sessions') {
-    const tw = [...tgt.weights].sort((a, b) => a.date !== b.date ? (a.date < b.date ? -1 : 1) : ((a.ts || '') < (b.ts || '') ? -1 : 1)).pop();
-    const tbw = tw ? tw.kg : (tgt.settings && tgt.settings.bw && tgt.settings.bw !== 70 ? tgt.settings.bw : null);
-    const have = new Set(tgt.sessions.map(x => x.id)), BASE = { max: 'peak', repeaters: 'meanAll', cf: 'cf', program: 'mean', rehab: 'mean' };
-    DB.sessions.filter(x => ids.has(x.id)).forEach(x => {
-      const c = JSON.parse(JSON.stringify(x));
-      if (have.has(c.id)) c.id += 'm' + Date.now().toString(36);
-      c.injury = null; c.movedFrom = curProfile().name; c.bw = tbw;
-      const bk = BASE[c.type]; if (bk && c.metrics && c.metrics[bk] != null) c.metrics.pctBW = tbw ? Math.round(c.metrics[bk] / tbw * 1000) / 10 : null;
-      tgt.sessions.push(c); n++;
-    });
-    DB.sessions = DB.sessions.filter(x => !ids.has(x.id));
-  } else {
-    const have = new Set(tgt.weights.map(x => x.id));
-    DB.weights.filter(x => ids.has(x.id)).forEach(x => { const c = Object.assign({}, x); if (have.has(c.id)) c.id += 'm' + Date.now().toString(36); tgt.weights.push(c); n++; });
-    DB.weights = DB.weights.filter(x => !ids.has(x.id));
-    syncBw();
-  }
-  try { writeProfileData(pid, tgt); } catch (e) { toast('Could not write to the other profile: ' + e.message, 5000); return; }
-  save(); refreshHistory(); refreshWeight(); renderWeighBanner();
-  $('#detailCard').classList.add('hidden'); if (lastResultId && !DB.sessions.some(x => x.id === lastResultId)) $('#resultCard').classList.add('hidden');
-  updateMoveBar(kind);
-  toast(`Moved ${n} ${kind === 'sessions' ? 'session' : 'weigh-in'}${n === 1 ? '' : 's'} to ${prof.name}` + (kind === 'sessions' ? ' · % bodyweight now uses ' + prof.name + "'s weight" : ''), 5000);
-}
-function initMove() {
-  document.addEventListener('change', e => {
-    const sel = e.target.closest('[data-sel]'), all = e.target.closest('[data-selall]');
-    if (all) { $$(`[data-sel="${all.dataset.selall}"]`).forEach(i => i.checked = all.checked); updateMoveBar(all.dataset.selall); }
-    if (sel) updateMoveBar(sel.dataset.sel);
-  });
-  document.addEventListener('click', e => {
-    const mv = e.target.closest('[data-domove]'), cl = e.target.closest('[data-clearsel]');
-    if (mv) moveSelected(mv.dataset.domove);
-    const mg = e.target.closest('[data-domerge]'); if (mg) mergeSelected(mg);
-    const dl = e.target.closest('[data-dodel]'), cp = e.target.closest('[data-docompare]');
-    if (dl) deleteSelected(dl.dataset.dodel, dl);
-    if (cp) showCompare();
-    if (cl) { $$(`[data-sel="${cl.dataset.clearsel}"], [data-selall="${cl.dataset.clearsel}"]`).forEach(i => i.checked = false); updateMoveBar(cl.dataset.clearsel); }
-  });
-}
 
-/* ================= profiles ================= */
-function switchProfile(id) {
-  if (id === PROFILES.active) return;
-  if (T) { toast('Stop the current test before switching profile.'); return; }
-  save();
-  if (S.mode === 'bt') { try { disconnect(); } catch (e) { } }
-  PROFILES.active = id; saveProfiles();
-  location.reload();
-}
-function renderProfiles() {
-  const cur = curProfile();
-  $('#btnProfile').innerHTML = `<span>${cur.emoji || '🧗'}</span><span>${esc(cur.name)}</span><span class="muted">▾</span>`;
-  $('#profileMenu').innerHTML = (PROFILES.list.length > 8 ? '<input id="pSearch" placeholder="Search profiles…" style="margin:4px 4px 6px;width:calc(100% - 8px)">' : '') + PROFILES.list.map(p => `<button data-pswitch="${p.id}" data-pname="${esc(p.name.toLowerCase())}" class="${p.id === cur.id ? 'cur' : ''}"><span>${p.emoji || '🧗'}</span><span style="flex:1">${esc(p.name)}</span>${p.id === cur.id ? '✓' : ''}</button>`).join('') +
-    `<hr><button data-pmanage="1">⚙️ Manage profiles</button>`;
-  $('#profileList').innerHTML = PROFILES.list.map(p => `<div class="prow"><span class="pe">${p.emoji || '🧗'}</span>
-    <input value="${esc(p.name)}" maxlength="24" data-prename="${p.id}">
-    ${p.id === cur.id ? '<b style="color:var(--work)">Active</b>' : `<button class="small primary" data-pswitch="${p.id}">Switch</button> <button class="small" data-pdel="${p.id}">Delete</button>`}</div>`).join('');
-}
-function initProfiles() {
-  renderProfiles();
-  document.title = 'FingerLab · ' + curProfile().name;
-  $('#btnProfile').onclick = e => { e.stopPropagation(); $('#profileMenu').classList.toggle('hidden'); const q = $('#pSearch'); if (q && !$('#profileMenu').classList.contains('hidden')) { q.value = ''; q.dispatchEvent(new Event('input')); setTimeout(() => q.focus(), 30); } };
-  $('#profileMenu').addEventListener('input', e => { if (e.target.id !== 'pSearch') return; const v = e.target.value.trim().toLowerCase(); $$('#profileMenu [data-pname]').forEach(b => b.style.display = !v || b.dataset.pname.includes(v) ? '' : 'none'); });
-  document.addEventListener('click', e => { if (!e.target.closest('#profileMenu') && !e.target.closest('#btnProfile')) $('#profileMenu').classList.add('hidden'); });
-  const onClick = e => {
-    const sw = e.target.closest('[data-pswitch]'), mg = e.target.closest('[data-pmanage]'), del = e.target.closest('[data-pdel]');
-    if (sw) switchProfile(sw.dataset.pswitch);
-    if (mg) { $('#profileMenu').classList.add('hidden'); switchView('settings'); setTimeout(() => $('#profileList').scrollIntoView({ behavior: 'smooth', block: 'center' }), 60); }
-    if (del) {
-      if (!del.dataset.armed) { del.dataset.armed = '1'; del.textContent = 'Delete all its data?'; del.classList.add('danger'); setTimeout(() => { if (del.isConnected) { delete del.dataset.armed; del.textContent = 'Delete'; del.classList.remove('danger'); } }, 4000); return; }
-      const id = del.dataset.pdel; PROFILES.list = PROFILES.list.filter(x => x.id !== id); saveProfiles();
-      try { removeProfileData(id); } catch (err) { }
-      renderProfiles(); toast('Profile deleted');
-    }
-  };
-  $('#profileMenu').addEventListener('click', onClick); $('#profileList').addEventListener('click', onClick);
-  $('#profileList').addEventListener('change', e => {
-    const i = e.target.closest('[data-prename]'); if (!i) return;
-    const p = PROFILES.list.find(x => x.id === i.dataset.prename); const v = i.value.trim();
-    if (p && v) { p.name = v; saveProfiles(); renderProfiles(); document.title = 'FingerLab · ' + curProfile().name; toast('Renamed to ' + v); } else renderProfiles();
-  });
-  $('#btnNewProfile').onclick = () => {
-    const name = $('#newPName').value.trim(); if (!name) { toast('Give the new profile a name'); $('#newPName').focus(); return; }
-    if (PROFILES.list.length >= 300) { toast('Maximum 300 profiles'); return; }
-    const id = 'p' + Date.now().toString(36);
-    PROFILES.list.push({ id, name, emoji: $('#newPEmoji').value }); saveProfiles();
-    switchProfile(id);
-  };
-}
-
-
-/* ================= single-finger isolation and wall-anchor setups ================= */
-// Each setup is tracked as its own "grip", so maxes, rehab loads and injured-vs-healthy comparisons never mix whole-hand and one-finger numbers.
-function curGrip() {
-  const f = $('#isoFinger').value, w = $('#setup').value === 'wall';
-  return $('#grip').value + (f ? ' · ' + f + ' finger only' : '') + (w ? ' · wall anchor' : '');
-}
-function fingerDeficit() { // injured vs healthy hand, same finger setup, latest max pull of each
-  const inj = activeInjury(); if (!inj) return null;
-  const g = curGrip(), other = inj.hand === 'L' ? 'R' : 'L';
-  const last = h => DB.sessions.filter(s => s.type === 'max' && s.hand === h && s.grip === g && s.metrics && s.metrics.peak).sort((a, b) => a.date < b.date ? 1 : -1)[0];
-  const a = last(inj.hand), b = last(other); if (!a || !b || !b.metrics.peak) return null;
-  return { inj: a.metrics.peak, ok: b.metrics.peak, pct: Math.max(0, Math.round((1 - a.metrics.peak / b.metrics.peak) * 100)) };
-}
-function renderIsoNote() {
-  const f = $('#isoFinger').value, w = $('#setup').value === 'wall', n = $('#isoNote'); if (!n) return;
-  const parts = [];
-  if (f) {
-    parts.push('<b>One finger:</b> put that finger on its own small hold, or in a loop around its middle segment, clipped to the Progressor so it can pull down a little. Hold a fixed handle or edge with the other fingers so the device measures only that finger. Compare it with the same finger on the other hand.');
-    parts.push('<b>One-finger crimp test (Iruretagoiena-Urbieta et al. 2020):</b> injured hand first, then the other hand, 3 maximal pulls of 5 s each on a 20 mm edge, and stop at the first pain. In climbers with A2 or A4 injuries, the one-finger force deficit was linked to pulley damage on ultrasound; whole-hand crimps were not. A deficit above about 41% matched a tendon–bone distance over 2 mm. Use it to follow your recovery, not to diagnose yourself.');
-  }
-  const d = fingerDeficit(); if (d) parts.push(`<b>Your deficit:</b> ${d.pct}% weaker than ${f ? 'the same finger on ' : ''}the other hand (${fmt(d.inj, 1)} kg vs ${fmt(d.ok, 1)} kg).`);
-  if ($('#hand').value === 'B' && TESTS[DB.settings.test].oneHand) {
-    const hs = requiredHands({ type: DB.settings.test, hands: 'B', date: todayStr() });
-    parts.push(hs.length < 2 ? 'With Both, only the healthy hand is tested until full climbing.' : activeInjury() ? 'With Both, it tests one hand and then the other (injured hand first).' : 'With Both, it tests one hand and then the other.');
-  }
-  if (w) parts.push('<b>Wall anchor:</b> fix the Progressor to a wall or rack anchor and pull with your arm in the same position every time. Results are kept apart from pulls from below, because the setup changes the numbers.');
-  n.innerHTML = parts.join('<br>'); n.classList.toggle('hidden', !parts.length);
-}
-/* ================= sections the user can switch on/off ================= */
-const MODULES = [['game', '🏆', 'Game: XP, quests, ranks and badges'], ['weight', '⚖️', 'Weight log'], ['kilter', '🧗', 'Kilter board log and skill hexagon'], ['outdoor', '⛰️', 'Outdoor climbing log (boulder and rope)'], ['taping', '🩹', 'Taping guide']];
-const MOD = k => !DB.settings.modules || DB.settings.modules[k] !== false;
-function applyModules() {
-  MODULES.forEach(([k]) => document.body.classList.toggle('no-' + k, !MOD(k)));
-  $('#tabClimb').classList.toggle('hidden', !MOD('kilter') && !MOD('outdoor'));
-  $('#tabTroph').textContent = MOD('game') ? '🏆 Trophies' : '📅 Test calendar';
-  const cur = $$('.tabs button').find(b => b.classList.contains('active'));
-  if (cur && getComputedStyle(cur).display === 'none') switchView('train');
-}
-function modChecks(prefix) { return MODULES.map(([k, ic, l]) => `<label><input type="checkbox" data-mod="${k}" id="${prefix}${k}"${MOD(k) ? ' checked' : ''}> ${ic} ${l}</label>`).join(''); }
-function eqChecks(prefix) { return EQUIP.map(([k, ic, l]) => `<label><input type="checkbox" data-eq="${k}" id="${prefix}eq_${k}"${hasEq(k) ? ' checked' : ''}> ${ic} ${l}</label>`).join(''); }
-function renderEqSet() { const el = $('#eqSet'); if (el) el.innerHTML = eqChecks('set_'); }
-function renderRestSet() { const el = $('#restSet'); if (!el) return; el.innerHTML = restChips('set'); }
-function renderModList() {
-  $('#modList').innerHTML = modChecks('mod_');
-  $('#modList').onchange = e => { const k = e.target.dataset.mod; if (!k) return; DB.settings.modules = Object.assign({}, DB.settings.modules, { [k]: e.target.checked }); save(); applyModules(); };
-}
-
-/* ================= outdoor climbing log ================= */
-const FONT = ['3', '4', '4+', '5', '5+', '6A', '6A+', '6B', '6B+', '6C', '6C+', '7A', '7A+', '7B', '7B+', '7C', '7C+', '8A', '8A+', '8B', '8B+', '8C', '8C+', '9A'];
-const FONT_V = ['VB', 'V0', 'V0', 'V1', 'V2', 'V3', 'V3', 'V4', 'V4', 'V5', 'V5', 'V6', 'V7', 'V8', 'V8', 'V9', 'V10', 'V11', 'V12', 'V13', 'V14', 'V15', 'V16', 'V17'];
-const FRENCH = ['3', '4a', '4b', '4c', '5a', '5b', '5c', '6a', '6a+', '6b', '6b+', '6c', '6c+', '7a', '7a+', '7b', '7b+', '7c', '7c+', '8a', '8a+', '8b', '8b+', '8c', '8c+', '9a', '9a+', '9b', '9b+', '9c'];
-const FRENCH_YDS = ['5.4', '5.5', '5.6', '5.7', '5.8', '5.9', '5.10a', '5.10b', '5.10c', '5.10d', '5.11a', '5.11b', '5.11c', '5.11d', '5.12a', '5.12b', '5.12c', '5.12d', '5.13a', '5.13b', '5.13c', '5.13d', '5.14a', '5.14b', '5.14c', '5.14d', '5.15a', '5.15b', '5.15c', '5.15d'];
-const OTYPE = { boulder: 'Boulder', sport: 'Sport', trad: 'Trad' };
-const ORES = { onsight: 'Onsight', flash: 'Flash', redpoint: 'Redpoint', send: 'Send', project: 'Not sent yet' };
-const isBoulder = t => t === 'boulder';
-const oGradeLabel = (t, g) => isBoulder(t) ? FONT[g] + ' / ' + FONT_V[g] : FRENCH[g] + ' / ' + FRENCH_YDS[g];
-let oEditId = null;
-function oFillGrades(keep) {
-  const t = $('#oType').value, list = isBoulder(t) ? FONT : FRENCH;
-  const def = keep != null ? keep : (DB.settings.oLast && DB.settings.oLast[t] != null ? DB.settings.oLast[t] : (isBoulder(t) ? 7 : 9));
-  $('#oGrade').innerHTML = list.map((g, i) => `<option value="${i}"${i === def ? ' selected' : ''}>${oGradeLabel(t, i)}</option>`).join('');
-  const res = isBoulder(t) ? ['flash', 'send', 'project'] : ['onsight', 'flash', 'redpoint', 'project'];
-  const prev = $('#oResult').value;
-  $('#oResult').innerHTML = res.map(r => `<option value="${r}">${ORES[r]}</option>`).join('');
-  $('#oResult').value = res.includes(prev) ? prev : (isBoulder(t) ? 'send' : 'redpoint');
-}
-function oResetForm() {
-  oEditId = null; $('#oDate').value = todayStr(); $('#oName').value = ''; $('#oTries').value = 1;
-  $('#oFormTitle').textContent = 'Log an outdoor climb'; $('#btnSaveOutdoor').textContent = 'Save climb'; $('#btnCancelOutdoor').classList.add('hidden');
-  oFillGrades();
-}
-function initOutdoor() {
-  DB.outdoor = DB.outdoor || [];
-  $('#oType').value = (DB.settings.oLast && DB.settings.oLast.type) || 'boulder';
-  if (DB.settings.oLast && DB.settings.oLast.crag) $('#oCrag').value = DB.settings.oLast.crag;
-  $('#oType').onchange = () => oFillGrades();
-  $('#oChartKind').onchange = refreshOutdoor;
-  oResetForm();
-  $('#btnCancelOutdoor').onclick = oResetForm;
-  $('#btnSaveOutdoor').onclick = () => {
-    const t = $('#oType').value, c = { date: $('#oDate').value || todayStr(), type: t, name: $('#oName').value.trim(), crag: $('#oCrag').value.trim(), grade: +$('#oGrade').value, result: $('#oResult').value, tries: Math.max(1, Math.round(+$('#oTries').value || 1)) };
-    if (c.result === 'onsight' || c.result === 'flash') c.tries = 1;
-    if (oEditId) { const o = DB.outdoor.find(x => x.id === oEditId); if (o) Object.assign(o, c); }
-    else DB.outdoor.push(Object.assign({ id: 'o' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) }, c));
-    DB.settings.oLast = Object.assign({}, DB.settings.oLast, { type: t, crag: c.crag, [t === 'boulder' ? 'boulder' : 'rope']: c.grade, [t]: c.grade });
-    toast(oEditId ? 'Climb updated' : 'Climb saved'); save(); oResetForm(); refreshOutdoor();
-  };
-  $('#oTable').onclick = e => {
-    const ed = e.target.closest('[data-oedit]'), del = e.target.closest('[data-odel]');
-    if (ed) {
-      const c = DB.outdoor.find(x => x.id === ed.dataset.oedit); if (!c) return;
-      oEditId = c.id; $('#oDate').value = c.date; $('#oType').value = c.type; oFillGrades(c.grade); $('#oResult').value = c.result;
-      $('#oName').value = c.name || ''; $('#oCrag').value = c.crag || ''; $('#oTries').value = c.tries || 1;
-      $('#oFormTitle').textContent = 'Edit climb'; $('#btnSaveOutdoor').textContent = 'Update climb'; $('#btnCancelOutdoor').classList.remove('hidden');
-      $('#oFormTitle').scrollIntoView({ behavior: 'smooth', block: 'center' });
-    } else if (del) {
-      if (del.dataset.armed) { DB.outdoor = DB.outdoor.filter(x => x.id !== del.dataset.odel); save(); refreshOutdoor(); toast('Deleted 1'); }
-      else { del.dataset.armed = '1'; del.textContent = 'Sure?'; del.classList.add('danger'); setTimeout(() => { if (del.isConnected) { delete del.dataset.armed; del.textContent = 'Delete'; del.classList.remove('danger'); } }, 3000); }
-    }
-  };
-}
-function refreshOutdoor() {
-  const all = DB.outdoor || [], kind = $('#oChartKind').value, sends = all.filter(c => c.result !== 'project');
-  const mine = sends.filter(c => kind === 'boulder' ? isBoulder(c.type) : !isBoulder(c.type)), list = kind === 'boulder' ? FONT : FRENCH;
-  const cv = $('#oChart');
-  if (!mine.length) drawChart(cv, { xMin: 0, xMax: 1, yMin: 0, yMax: 1, xTicks: [], yTicks: [], series: [], empty: kind === 'boulder' ? 'No boulder sends yet' : 'No rope sends yet' });
-  else {
-    const pts = mine.map(c => [Date.parse(c.date + 'T12:00:00'), c.grade]).sort((a, b) => a[0] - b[0]);
-    const month = {}; mine.forEach(c => { const m = c.date.slice(0, 7); if (!month[m] || c.grade > month[m].grade || (c.grade === month[m].grade && c.date < month[m].date)) month[m] = c; });
-    const line = Object.keys(month).sort().map(m => [Date.parse(month[m].date + 'T12:00:00'), month[m].grade]);
-    let xMin = pts[0][0], xMax = pts[pts.length - 1][0]; if (xMax - xMin < 30 * 864e5) { xMin -= 15 * 864e5; xMax += 15 * 864e5; }
-    const gs = mine.map(c => c.grade), yMin = Math.max(0, Math.min(...gs) - 1), yMax = Math.min(list.length - 1, Math.max(...gs) + 1);
-    const step = Math.max(1, Math.ceil((yMax - yMin) / 6)), yTicks = []; for (let g = yMin; g <= yMax; g += step) yTicks.push([g, list[g]]);
-    drawChart(cv, { xMin, xMax, yMin, yMax, yTicks, xTicks: dateTicks(xMin, xMax, 4), series: [{ points: line, color: cssVar('--accent'), width: 2.5 }, { points: pts, color: cssVar('--accent'), noLine: true, dots: true, r: 3 }] });
-  }
-  const best = (f, scale) => { const x = sends.filter(f); if (!x.length) return '—'; const g = Math.max(...x.map(c => c.grade)); return scale[g]; };
-  const since = addDays(todayStr(), -90);
-  let h = statHTML('Hardest boulder', best(c => isBoulder(c.type), FONT), '');
-  h += statHTML('Hardest route', best(c => !isBoulder(c.type), FRENCH), '');
-  h += statHTML('Best onsight', best(c => !isBoulder(c.type) && c.result === 'onsight', FRENCH), '');
-  h += statHTML('Sends (90 days)', sends.filter(c => c.date >= since).length, '');
-  $('#oStats').innerHTML = h;
-  const rows = [...all].sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
-  $('#oTable').innerHTML = !rows.length ? '<p class="muted">No outdoor climbs logged yet.</p>' :
-    '<table><thead><tr><th>Date</th><th>Type</th><th>Climb</th><th>Grade</th><th>Result</th><th></th></tr></thead><tbody>' +
-    rows.slice(0, 300).map(c => `<tr><td>${new Date(c.date + 'T12:00:00').toLocaleDateString('en-US')}</td><td>${OTYPE[c.type] || c.type}</td><td><span class="notr">${esc(c.name || '—')}</span>${c.crag ? '<br><span class="muted notr" style="font-size:12px">' + esc(c.crag) + '</span>' : ''}</td><td><b>${oGradeLabel(c.type, c.grade)}</b></td><td>${ORES[c.result] || ''}${c.tries > 1 ? ' · ' + c.tries + ' tries' : ''}</td>
-      <td style="white-space:nowrap"><button class="small" data-oedit="${c.id}">Edit</button> <button class="small" data-odel="${c.id}">Delete</button></td></tr>`).join('') + '</tbody></table>';
-}
-
-/* ================= language picker in the header ================= */
-function initLangPicker() {
-  const sel = $('#hdrLang');
-  sel.innerHTML = Object.entries(LANGS).map(([k, v]) => `<option value="${k}">🌐 ${v}</option>`).join('');
-  sel.value = LANG; sel.onchange = e => setLang(e.target.value);
-}
-function showWelcome() {
-  const o = document.createElement('div'); o.className = 'celebrate';
-  o.innerHTML = `<div class="cbox" style="max-width:420px;text-align:left">
-    <div style="display:flex;justify-content:flex-end"><select id="wlLang" class="notr" style="width:auto">${Object.entries(LANGS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
-    <div class="cbig" style="font-size:30px">Welcome 🧗</div>
-    <p class="muted" style="margin:6px 0 12px;font-size:14px">Track finger strength with a Tindeq Progressor, rehab injuries, log your weight and Kilter climbs, and level up while you do it. Everything stays in this browser on this device.</p>
-    <div class="params" style="grid-template-columns:70px 1fr;margin:0"><div><label>Icon<select id="wlEmoji"><option>🧗</option><option>🦍</option><option>🐐</option><option>🦎</option><option>🐒</option><option>🦅</option><option>🔥</option><option>⭐</option></select></label></div>
-      <div><label>Your name<input id="wlName" maxlength="24" placeholder="e.g. Ana"></label></div></div>
-    <div class="params" style="grid-template-columns:1fr;margin:8px 0"><div><label>Bodyweight (kg)<input id="wlBw" type="number" step="0.1" min="30" max="250" inputmode="decimal" placeholder="e.g. 72"></label></div></div>
-    <label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px;margin:6px 0 10px"><input type="checkbox" id="wlInj"> I have a finger injury I want to rehab</label>
-    <div class="muted" style="font-size:13px;font-weight:600;margin-top:4px">What do you want to see? You can change it later in Settings.</div>
-    <div class="modlist" id="wlMods">${modChecks('wl_')}</div>
-    <div class="muted" style="font-size:13px;font-weight:600;margin-top:4px">Rest days (no daily mission)</div><div id="wlRest">${restChips('wl')}</div>
-    <div class="muted" style="font-size:13px;font-weight:600;margin-top:4px">Equipment at home (optional: adds shoulder and forearm missions)</div><div class="modlist" id="wlEq">${eqChecks('wl_')}</div>
-    <button class="primary big" id="wlGo">Let's go</button>
-    <div class="note">You need Chrome or Edge on a computer or Android phone to connect the Progressor. No device? Try <b>Demo mode</b>.</div></div>`;
-  document.body.appendChild(o);
-  bindRestChips($('#wlRest'), () => { renderRestSet(); renderMissions(true); });
-
-  $('#wlLang').value = LANG; $('#wlLang').onchange = e => { try { sessionStorage.setItem('pt-welcome', '1'); } catch (x) { } setLang(e.target.value); };
-  $('#wlGo').onclick = () => {
-    const name = $('#wlName').value.trim() || 'Me', bw = +$('#wlBw').value, inj = $('#wlInj').checked;
-    const pr = curProfile(); pr.name = name; pr.emoji = $('#wlEmoji').value; saveProfiles();
-    DB.settings.modules = {}; $$('#wlMods [data-mod]').forEach(c => DB.settings.modules[c.dataset.mod] = c.checked);
-    DB.settings.equip = {}; $$('#wlEq [data-eq]').forEach(c => DB.settings.equip[c.dataset.eq] = c.checked); renderEqSet(); renderMissions(true); applyModules(); renderModList();
-    if (bw >= 30 && bw <= 250) { DB.settings.bw = Math.round(bw * 10) / 10; $('#sBw').value = DB.settings.bw; }
-    save(); renderProfiles(); document.title = 'FingerLab · ' + name; o.remove();
-    if (inj) { switchView('settings'); setTimeout(() => $('#iHand').scrollIntoView({ behavior: 'smooth', block: 'center' }), 60); toast('Log your injury here to switch on rehab mode'); }
-    else toast('Connect your Progressor, or try Demo mode, to start');
-  };
-}
-init();
-initProfiles();
-initOutdoor(); renderModList(); applyModules(); initLangPicker(); if (Array.isArray(DB.settings.restDays) && !Array.isArray(DB.settings.restHist)) { DB.settings.restHist = [{ from: todayStr(), days: DB.settings.restDays }]; save(); }
-renderRestSet(); bindRestChips($('#restSet'), () => renderMissions(true));
-renderEqSet(); $('#eqSet').onchange = e => { const k = e.target.dataset.eq; if (!k) return; DB.settings.equip = Object.assign({}, DB.settings.equip, { [k]: e.target.checked }); save(); renderMissions(true); };
-
-// ---- update check: GitHub Pages and the browser may serve an old copy for a while
-const BUILD = '5be44a94b37d';
+/* ================= update check ================= */
+// GitHub Pages and the browser may serve an old copy for a while. BUILD is set by tools/stamp_build.py before each commit.
+const BUILD = '7226a38dcd6f';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
@@ -3510,6 +3513,14 @@ async function checkUpdate() {
     $('#updGo').onclick = async () => { try { await fetch(location.pathname, { cache: 'reload' }); } catch (e) { } location.reload(); };
   } catch (e) { }
 }
+
+/* ================= start-up ================= */
+init();
+initProfiles();
+initOutdoor(); renderModList(); applyModules(); initLangPicker(); if (Array.isArray(DB.settings.restDays) && !Array.isArray(DB.settings.restHist)) { DB.settings.restHist = [{ from: todayStr(), days: DB.settings.restDays }]; save(); }
+renderRestSet(); bindRestChips($('#restSet'), () => renderMissions(true));
+renderEqSet(); $('#eqSet').onchange = e => { const k = e.target.dataset.eq; if (!k) return; DB.settings.equip = Object.assign({}, DB.settings.equip, { [k]: e.target.checked }); save(); renderMissions(true); };
+
 setTimeout(checkUpdate, 1500); document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
 I18N.start(i18nDict());
 if (FIRST_RUN) showWelcome();
