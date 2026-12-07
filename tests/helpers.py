@@ -15,7 +15,7 @@ BASE = 'http://fingerlab.test/'
 PROFILES_KEY = 'progressor-tracker-profiles'
 DATA_KEY = 'progressor-tracker-v1'
 LANGS = ['en', 'es', 'ca', 'va', 'eu', 'gl', 'fr', 'de']
-VIEWS = ['train', 'history', 'weight', 'skills', 'trophies', 'taping', 'settings']
+VIEWS = ['train', 'history', 'weight', 'skills', 'trophies', 'taping', 'profile', 'settings']
 CHROME = shutil.which('google-chrome') or shutil.which('chromium') or None
 
 
