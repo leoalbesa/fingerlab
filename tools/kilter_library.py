@@ -1,12 +1,15 @@
 """Build a personal Kilter hold library for FingerLab (stays on your computer, never in the repo).
 
     python3 tools/kilter_library.py personal/export-<user>.json personal/kilter_splits.sqlite personal/kilter-library.json [hold-types.json]
+    python3 tools/kilter_library.py --catalog personal/kilter_splits.sqlite personal/kilter-catalog.json [max_y]
 
 Inputs:  your Aurora data export (ascents, attempts, climbs you set) and a Kilter climb database
          (BoardLib / Hugging Face SQLite with tables kilter_* , placements, holes).
 Output:  JSON that FingerLab imports next to the logbook (Kilter → Import): for every climb in your
          logbook, its lit holds (x, y in board inches, role), the grade at each angle, quality and setter,
          plus the board's hole grid for drawing. Only your own climbs, so the file stays small.
+Catalog:  every climb of the database that fits your board (holds up to max_y inches, default 156 = the 16x12
+         with kicker) and has at least one ascent, packed small, so the 3D viewer can search and show any of them.
 Optional: CruxCoach's hold-type labels (androidApp/src/main/assets/hold_types/kilter.json in
          https://github.com/CruxCoach/CruxCoach, CC BY 4.0) add each hold's type, direction and size,
          which the viewer draws as generic shapes and uses for style suggestions.
@@ -94,5 +97,44 @@ def main(export_path, db_path, out_path, types_path=None):
     print(f'{len(climbs)} climbs with holds, {len(missing)} not found: {missing}')
 
 
+def b36(n):
+    """A placement id as 3 base-36 characters."""
+    s = ''
+    for _ in range(3):
+        n, d = divmod(n, 36)
+        s = '0123456789abcdefghijklmnopqrstuvwxyz'[d] + s
+    return s
+
+
+def catalog(db_path, out_path, max_y=156):
+    """All climbs that fit the board: [name, setter, holds, grades, ascents]. holds = 4 characters per hold
+    (placement id in base 36, 3 characters, then the role s/h/f/p); grades = 'angle:grade' joined by commas."""
+    db = sqlite3.connect(db_path)
+    hole = {pid: (x, y) for pid, x, y in db.execute(
+        'select p.id, h.x, h.y from placements p join holes h on h.id = p.hole_id where p.layout_id = 1')}
+    tables = [t for (t,) in db.execute("select name from sqlite_master where type = 'table' and name like 'kilter%'")]
+    by_uuid = {}
+    for t in tables:
+        for uuid, angle, name, grade, n, frames, setter in db.execute(
+                f'select uuid, angle, name, boulder_grade, ascensionist_count, frames, setter_username from {t}'):
+            c = by_uuid.setdefault(uuid, {'name': (name or '').strip(), 'by': setter or '', 'frames': frames, 'g': {}, 'n': 0})
+            if grade:
+                c['g'][int(angle)] = grade.split('/')[0]
+            c['n'] += int(n or 0)
+    out = []
+    for c in by_uuid.values():
+        hs = [(int(p), int(r)) for p, r in re.findall(r'p(\d+)r(\d+)', c['frames'] or '')]
+        if not c['name'] or not hs or c['n'] < 1 or any(p not in hole or hole[p][1] > max_y for p, _ in hs):
+            continue
+        out.append([c['name'], c['by'], ''.join(b36(p) + ROLE.get(r, 'h') for p, r in hs), ','.join(f'{a}:{g}' for a, g in sorted(c['g'].items())), c['n']])
+    out.sort(key=lambda r: -r[4])
+    json.dump({'kind': 'fingerlab-kilter-catalog', 'layout': 'Kilter Board Original', 'maxY': max_y, 'climbs': out},
+              open(out_path, 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
+    print(f'{len(out)} climbs in the catalog')
+
+
 if __name__ == '__main__':
-    main(*sys.argv[1:5])
+    if sys.argv[1] == '--catalog':
+        catalog(sys.argv[2], sys.argv[3], float(sys.argv[4]) if len(sys.argv) > 4 else 156)
+    else:
+        main(*sys.argv[1:5])
