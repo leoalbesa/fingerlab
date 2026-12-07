@@ -44,7 +44,7 @@ main{max-width:1150px;margin:0 auto;padding:16px}
 @media (prefers-color-scheme: dark){.banner{background:#2b2110;color:#f5c77e;border-color:#5c4615}}
 .hidden{display:none!important}
 .tabs{display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap}
-.no-game .game-only,.no-weight .weight-only,.no-kilter .kilter-only,.no-outdoor .outdoor-only,.no-taping .taping-only{display:none!important}
+.no-game .game-only,.no-weight .weight-only,.no-kilter .kilter-only,.no-outdoor .outdoor-only,.no-taping .taping-only,.no-profile .profile-only{display:none!important}
 .modlist{display:grid;gap:6px;margin:6px 0 10px}.modlist label{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px;font-weight:500}
 .refs li{margin:4px 0}.refs a{word-break:break-all}
 .pmenu{max-height:70vh;overflow:auto}
@@ -238,7 +238,7 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
     <button data-view="skills" id="tabClimb">🧗 Climbing</button>
     <button data-view="trophies" id="tabTroph">🏆 Trophies</button>
     <button data-view="taping" class="taping-only">🩹 Taping</button>
-    <button data-view="profile">👤 Profile</button>
+    <button data-view="profile" class="profile-only">👤 Profile</button>
     <button data-view="settings">Settings</button>
   </div>
 
@@ -500,6 +500,14 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
     <div class="card">
       <h3>Your climber</h3>
       <canvas id="profChar" style="height:380px"></canvas>
+      <div class="params" id="profLook" style="grid-template-columns:repeat(auto-fill,minmax(120px,1fr))">
+        <div><label>Skin</label><select data-look="skin"><option value="0">Light</option><option value="1">Medium-light</option><option value="2">Medium</option><option value="3">Medium-dark</option><option value="4">Dark</option></select></div>
+        <div><label>Hair</label><select data-look="hair"><option value="short">Short</option><option value="long">Long</option><option value="bun">Bun</option><option value="shaved">Shaved</option></select></div>
+        <div><label>Hair colour</label><select data-look="hairCol"><option value="#2b211b">Black</option><option value="#5a3a22">Brown</option><option value="#c8a15a">Blond</option><option value="#9a4a25">Red</option><option value="#9a9a9a">Grey</option></select></div>
+        <div><label>Beard</label><select data-look="beard"><option value="none">No beard</option><option value="stubble">Stubble</option><option value="full">Beard</option></select></div>
+        <div><label>T-shirt</label><input data-look="shirt" type="color" value="#2563eb" style="padding:2px;height:38px"></div>
+        <div><label>Shorts</label><input data-look="shorts" type="color" value="#3b4252" style="padding:2px;height:38px"></div>
+      </div>
       <div class="stats" id="profStats"></div>
     </div>
     <div class="card section">
@@ -517,9 +525,11 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
         <div><label>Scan date</label><input id="pScanDate" type="date"></div>
         <div><label>Skeletal muscle mass (kg)</label><input id="pMuscle" type="number" step="0.1" min="10" max="80"></div>
         <div><label>Body fat (%)</label><input id="pFat" type="number" step="0.1" min="2" max="60"></div>
+        <div><label>Arms lean mass, both (kg)</label><input id="pArmLean" type="number" step="0.01" min="2" max="25"></div>
+        <div><label>Trunk lean mass (kg)</label><input id="pTrunkLean" type="number" step="0.01" min="10" max="60"></div>
         <div><label>Leg lean mass (kg)</label><input id="pLegLean" type="number" step="0.01" min="5" max="60"></div>
       </div>
-      <div class="note">From an InBody or similar scan (optional). It shapes your climber. <span id="pScanNote"></span></div>
+      <div class="note">From an InBody or similar scan (optional). It shapes your climber: segmental lean mass (arms, trunk, legs; add left and right together) moves the muscle where your scan puts it. <span id="pScanNote"></span></div>
     </div>
   </section>
 
@@ -639,8 +649,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="translations.js?v=06d8f74b2dd7"></script>
-<script src="i18n.js?v=06d8f74b2dd7"></script>
+<script src="translations.js?v=a5c2b6b78a41"></script>
+<script src="i18n.js?v=a5c2b6b78a41"></script>
 <script>
 /* ================= helpers ================= */
 const $ = s => document.querySelector(s);
@@ -782,6 +792,24 @@ function load() {
     const d = readProfileData(PROFILES.active);
     if (d) { Object.assign(DB.settings, d.settings || {}); DB.sessions = d.sessions || []; DB.injuries = d.injuries || []; DB.prog = d.prog || {}; DB.weights = d.weights || []; DB.climbs = d.climbs || []; DB.outdoor = d.outdoor || []; DB.missions = d.missions || []; DB.mstate = d.mstate || null; DB.game = d.game || {}; DB.kilterLib = d.kilterLib || null; DB.boardPhoto = d.boardPhoto || null; DB.weights.forEach((w, i) => { if (!w.id) w.id = 'w' + Date.parse(w.date) .toString(36) + i; }); }
   } catch (e) { storageOK = false; }
+  if (DB.settings.bwSet == null) { // data from before bwSet existed: results at exactly 70 kg before any weigh-in used the placeholder
+    const first = DB.weights.map(w => w.date).sort()[0];
+    DB.sessions.forEach(x => { if (x.bw === 70 && (!first || x.date.slice(0, 10) < first)) x.bwGuess = true; });
+    DB.settings.bwSet = DB.weights.length > 0 || DB.settings.bw !== 70;
+    if (DB.settings.bwSet) bodyweightSet();
+  }
+}
+// Results keep the bodyweight of their day. Until you enter yours, tests use 70 kg as a placeholder: those results are
+// marked bwGuess and take your bodyweight as soon as you enter it (Profile, weigh-in or welcome screen).
+const PCT_BASE = { max: 'peak', repeaters: 'meanAll', cf: 'cf', program: 'mean', rehab: 'mean' }; // the metric % BW is taken from
+function setSessionBw(s, bw) {
+  s.bw = bw || null; const k = PCT_BASE[s.type];
+  if (k && s.metrics && s.metrics[k] != null) s.metrics.pctBW = bw ? Math.round(s.metrics[k] / bw * 1000) / 10 : null;
+}
+function bodyweightSet() {
+  DB.settings.bwSet = true;
+  const g = DB.sessions.filter(x => x.bwGuess); g.forEach(x => { setSessionBw(x, +DB.settings.bw); delete x.bwGuess; });
+  return g.length;
 }
 function save() {
   try { writeProfileData(PROFILES.active, DB); }
@@ -944,12 +972,11 @@ function moveSelected(kind) {
   if (kind === 'sessions') {
     const tw = [...tgt.weights].sort((a, b) => a.date !== b.date ? (a.date < b.date ? -1 : 1) : ((a.ts || '') < (b.ts || '') ? -1 : 1)).pop();
     const tbw = tw ? tw.kg : (tgt.settings && tgt.settings.bw && tgt.settings.bw !== 70 ? tgt.settings.bw : null);
-    const have = new Set(tgt.sessions.map(x => x.id)), BASE = { max: 'peak', repeaters: 'meanAll', cf: 'cf', program: 'mean', rehab: 'mean' };
+    const have = new Set(tgt.sessions.map(x => x.id));
     DB.sessions.filter(x => ids.has(x.id)).forEach(x => {
       const c = JSON.parse(JSON.stringify(x));
       if (have.has(c.id)) c.id += 'm' + Date.now().toString(36);
-      c.injury = null; c.movedFrom = curProfile().name; c.bw = tbw;
-      const bk = BASE[c.type]; if (bk && c.metrics && c.metrics[bk] != null) c.metrics.pctBW = tbw ? Math.round(c.metrics[bk] / tbw * 1000) / 10 : null;
+      c.injury = null; c.movedFrom = curProfile().name; setSessionBw(c, tbw); delete c.bwGuess;
       tgt.sessions.push(c); n++;
     });
     DB.sessions = DB.sessions.filter(x => !ids.has(x.id));
@@ -983,7 +1010,7 @@ function initMove() {
 }
 
 /* ================= sections the user can switch on/off ================= */
-const MODULES = [['game', '🏆', 'Game: XP, quests, ranks and badges'], ['weight', '⚖️', 'Weight log'], ['kilter', '🧗', 'Kilter board log and skill hexagon'], ['outdoor', '⛰️', 'Outdoor climbing log (boulder and rope)'], ['taping', '🩹', 'Taping guide']];
+const MODULES = [['game', '🏆', 'Game: XP, quests, ranks and badges'], ['weight', '⚖️', 'Weight log'], ['kilter', '🧗', 'Kilter board log and skill hexagon'], ['outdoor', '⛰️', 'Outdoor climbing log (boulder and rope)'], ['taping', '🩹', 'Taping guide'], ['profile', '👤', 'Profile: your body and your climber']];
 const MOD = k => !DB.settings.modules || DB.settings.modules[k] !== false;
 function applyModules() {
   MODULES.forEach(([k]) => document.body.classList.toggle('no-' + k, !MOD(k)));
@@ -1697,7 +1724,7 @@ function finishTest(stopped, discard = false) {
   const sess = {
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
     date: new Date().toISOString(), type: done.type, hand: done.hand, grip: done.grip, setup: done.setup, finger: done.finger, edge: done.edge,
-    notes: done.notes, bw: done.bw, params: done.p, stopped: !!stopped, remaining: remaining && remaining.length ? remaining : undefined, resumedFrom: done.resumedFrom || undefined, injury: done.injury, overLimit: done.overAlarm, pain: { during: done.painMax, after: null },
+    notes: done.notes, bw: done.bw, bwGuess: DB.settings.bwSet ? undefined : true, params: done.p, stopped: !!stopped, remaining: remaining && remaining.length ? remaining : undefined, resumedFrom: done.resumedFrom || undefined, injury: done.injury, overLimit: done.overAlarm, pain: { during: done.painMax, after: null },
     adjustments: done.adjustments, painStop: done.painStop,
     metrics: roundObj(res.metrics), reps: res.reps.map(roundObj),
     trace: downsample(done.trace, 10), bands: done.bands.map(b => b.map(x => +x.toFixed(2)))
@@ -1806,7 +1833,7 @@ function sessionStats(s) {
   if (lsi != null) h += statHTML(ZONE(s.type) ? 'Load as % of healthy max' : '% of healthy hand', fmt(lsi, 0), '%');
   if (s.overLimit) h += statHTML('Load limit', '<span style="color:var(--danger)">exceeded</span>', '');
   if (s.type !== 'max' && m.rfd && s.type !== 'endurance' && !ZONE(s.type)) h += statHTML('Peak RFD', fmt(m.rfd, 0), 'kg/s');
-  if (s.bw) h += statHTML('Bodyweight', fmt(s.bw, 1), 'kg');
+  if (s.bw) h += statHTML(s.bwGuess ? 'Bodyweight (placeholder: enter yours in Profile)' : 'Bodyweight', fmt(s.bw, 1), 'kg');
   if (['cf', 'repeaters'].includes(s.type) && s.reps.length > 1) h += `<div class="note" style="grid-column:1/-1;margin:0">Rep means count only the part where you were actually pulling (from the moment force passes half of that rep's peak until it drops back below it).${m.cfOld != null ? ' The old calculation used the whole 7 s window.' : ''}</div>`;
   return h;
 }
@@ -2303,7 +2330,7 @@ function weeklyRate(list) {
   let num = 0, den = 0; pts.forEach(([x, y]) => { num += (x - mx) * (y - my); den += (x - mx) ** 2; });
   return den ? num / den * 7 : null;
 }
-function syncBw() { const l = weightList(); if (l.length) { DB.settings.bw = l[l.length - 1].kg; const el = $('#sBw'); if (el) el.value = DB.settings.bw; } }
+function syncBw() { const l = weightList(); if (l.length) { DB.settings.bw = l[l.length - 1].kg; bodyweightSet(); const el = $('#sBw'); if (el) el.value = DB.settings.bw; } }
 function bestMaxForBW() {
   const inj = activeInjury(), hands = inj ? [inj.hand === 'L' ? 'R' : 'L'] : ['L', 'R', 'B'];
   const a = DB.sessions.filter(s => s.type === 'max' && hands.includes(s.hand) && s.metrics.peak > 0);
@@ -3853,7 +3880,7 @@ function initGame() {
 
 /* ================= profile: body, scan results and your climber ================= */
 // Everything about the body lives here: bodyweight, height and arm span (used by the Kilter beta) and an optional scan (InBody or similar).
-const SCAN = [['pScanDate', 'date'], ['pMuscle', 'muscle'], ['pFat', 'fatPct'], ['pLegLean', 'legLean']];
+const SCAN = [['pScanDate', 'date'], ['pMuscle', 'muscle'], ['pFat', 'fatPct'], ['pArmLean', 'armLean'], ['pTrunkLean', 'trunkLean'], ['pLegLean', 'legLean']];
 function profileNumbers() {
   const st = DB.settings, sc = st.scan || {}, bw = +st.bw || null, h = +st.heightCm || null, span = +st.spanCm || null;
   const maxOf = hd => { const s = DB.sessions.filter(x => x.type === 'max' && x.hand === hd && x.metrics.peak > 0).sort(byDate).pop(); return s ? s.metrics.peak : null; };
@@ -3869,6 +3896,8 @@ function refreshProfile() {
   if (p.bmi) st.push(statHTML('BMI', fmt(p.bmi, 1), ''));
   if (sc.fatPct) st.push(statHTML('Body fat', fmt(sc.fatPct, 1), '%'));
   if (sc.muscle) st.push(statHTML('Skeletal muscle', fmt(sc.muscle, 1), 'kg'));
+  if (sc.armLean) st.push(statHTML('Arms lean mass', fmt(sc.armLean, 1), 'kg'));
+  if (sc.trunkLean) st.push(statHTML('Trunk lean mass', fmt(sc.trunkLean, 1), 'kg'));
   if (sc.legLean) st.push(statHTML('Leg lean mass', fmt(sc.legLean, 1), 'kg'));
   if (p.maxL) st.push(statHTML('Max pull, left', fmt(p.maxL, 1), 'kg · ' + pct(p.maxL)));
   if (p.maxR) st.push(statHTML('Max pull, right', fmt(p.maxR, 1), 'kg · ' + pct(p.maxR)));
@@ -3876,38 +3905,100 @@ function refreshProfile() {
   $('#pScanNote').textContent = sc.date ? 'Scan from ' + new Date(sc.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + '.' : '';
   drawCharacter(p);
 }
-// your climber, front view, to scale: segment lengths from height and arm span (Drillis & Contini 1966),
-// limb thickness from muscle mass for your height and from body fat
+// Your climber, front view, to scale. Segment lengths from height and arm span (Drillis & Contini 1966); segment masses from
+// bodyweight (Winter 2009), shifted between arms, trunk and legs by the scan's segmental lean mass when you have it; each
+// segment's thickness is the cylinder of that mass (density 1.06 kg/L) over its length. Fat widens the waist and hips.
+const SEG_FRAC = { upperArm: .028, forearm: .016, hand: .006, thigh: .1, shank: .0465, foot: .0145 }; // of bodyweight
+function bodyShape(p) {
+  const H = p.h || 175, S = p.span || H, bw = p.bw || 0.4 * H, sc = p.sc, fat = sc.fatPct || 15, ffm = bw * (1 - fat / 100);
+  const adj = (lean, typ) => lean && ffm ? Math.pow(lean / ffm / typ, 0.8) : 1; // typical share of fat-free mass: arms 11.5 %, legs 31 %, trunk 45 %
+  const aA = adj(sc.armLean, 0.115), aL = adj(sc.legLean, 0.31), aT = adj(sc.trunkLean, 0.45);
+  const shW = 0.245 * H, hipW = 0.191 * H, arm = (S - shW) / 2;
+  const len = { upperArm: arm * 0.42, forearm: arm * 0.33, hand: arm * 0.25, thigh: 0.245 * H, shank: 0.246 * H };
+  const r = (seg, a) => Math.sqrt(bw * SEG_FRAC[seg] * a / 1.06 * 1000 / (Math.PI * len[seg])); // cm
+  return {
+    H, S, shW, hipW, arm, len, fat,
+    rUA: r('upperArm', aA), rFA: r('forearm', aA), rTh: r('thigh', aL), rSh: r('shank', aL),
+    chest: 0.19 * H * Math.sqrt(aT), waist: 0.15 * H * (0.85 + fat / 100), hips: hipW * (0.93 + fat / 200)
+  };
+}
+const SKINS = [['#c99a80', '#f1c7ae', '#fbe0cf'], ['#b9876a', '#e3b192', '#f2c9ad'], ['#9a6a4c', '#c98f6b', '#dcaa88'], ['#6e4630', '#94603f', '#ad7a58'], ['#40281b', '#5c3a27', '#76503a']];
+const shade = (hex, f) => { const n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255].map(v => Math.round(Math.min(255, Math.max(0, f < 0 ? v * (1 + f) : v + (255 - v) * f)))); return '#' + c.map(v => v.toString(16).padStart(2, '0')).join(''); };
+// face, hair and beard on the head (head centre at 0.935 H)
+function drawHead(ctx, X, Y, k, H, look, skin) {
+  const hy = 0.935 * H, rw = 0.045 * H, rh = 0.064 * H, hc = look.hairCol;
+  ctx.fillStyle = hc;
+  if (look.hair === 'long') { ctx.beginPath(); ctx.ellipse(X(0), Y(hy - 0.025 * H), rw * 1.25 * k, rh * 1.25 * k, 0, 0, Math.PI * 2); ctx.fill(); }
+  if (look.hair === 'bun') { ctx.beginPath(); ctx.arc(X(0), Y(hy + rh * 1.15), rw * 0.5 * k, 0, Math.PI * 2); ctx.fill(); }
+  ctx.beginPath(); ctx.ellipse(X(0), Y(hy), rw * k, rh * k, 0, 0, Math.PI * 2);
+  const hg = ctx.createRadialGradient(X(-0.015 * H), Y(0.95 * H), 2, X(0), Y(hy), 0.07 * H * k); hg.addColorStop(0, skin[2]); hg.addColorStop(1, skin[0]);
+  ctx.fillStyle = hg; ctx.fill();
+  if (look.beard !== 'none') { ctx.globalAlpha = look.beard === 'stubble' ? 0.35 : 0.95; ctx.beginPath(); ctx.ellipse(X(0), Y(hy - rh * 0.45), rw * 0.95 * k, rh * 0.55 * k, 0, 0, Math.PI); ctx.fillStyle = hc; ctx.fill(); ctx.globalAlpha = 1; }
+  ctx.globalAlpha = look.hair === 'shaved' ? 0.35 : 1; ctx.beginPath(); ctx.ellipse(X(0), Y(hy + rh * 0.45), rw * 1.04 * k, rh * 0.6 * k, 0, Math.PI, 0); ctx.fillStyle = hc; ctx.fill(); ctx.globalAlpha = 1;
+  ctx.fillStyle = '#2b211b'; [-1, 1].forEach(sd => { ctx.beginPath(); ctx.arc(X(sd * rw * 0.38), Y(hy + rh * 0.05), Math.max(1, 0.006 * H * k), 0, Math.PI * 2); ctx.fill(); }); // eyes
+}
 function drawCharacter(p) {
-  const cv = $('#profChar'), { ctx, w, h } = setupCanvas(cv), ink = cssVar('--ink'), muted = cssVar('--muted'), acc = cssVar('--accent');
-  const H = p.h || 175, S = p.span || H, sc = p.sc;
-  const smi = sc.muscle ? sc.muscle / (H / 100) ** 2 : 11, bulk = Math.sqrt(smi / 11) * (1 + ((sc.fatPct || 15) - 15) / 100);
-  const k = Math.min((h - 60) / H, (w - 40) / (S * 1.1)), cx = w / 2, gy = h - 34, X = x => cx + x * k, Y = y => gy - y * k;
-  const shY = 0.818 * H, hipY = 0.53 * H, kneeY = 0.285 * H, shW = 0.245 * H, hipW = 0.191 * H, arm = (S - shW) / 2;
-  const limb = (x1, y1, x2, y2, r) => { ctx.beginPath(); ctx.moveTo(X(x1), Y(y1)); ctx.lineTo(X(x2), Y(y2)); ctx.lineWidth = 2 * r * k; ctx.lineCap = 'round'; ctx.strokeStyle = acc; ctx.stroke(); };
-  ctx.globalAlpha = 0.9;
-  [-1, 1].forEach(sd => {
-    limb(sd * hipW / 2.4, hipY, sd * hipW / 2, kneeY, 7.5 * bulk); limb(sd * hipW / 2, kneeY, sd * hipW / 1.8, 4, 5.2 * bulk); // thigh, shank
-    limb(sd * shW / 2, shY, sd * (shW / 2 + arm * 0.42), shY, 4.6 * bulk); limb(sd * (shW / 2 + arm * 0.42), shY, sd * (shW / 2 + arm * 0.97), shY, 3.6 * bulk); // arm
+  const cv = $('#profChar'), { ctx, w, h } = setupCanvas(cv); if (w < 80 || h < 120) return;
+  const ink = cssVar('--ink'), muted = cssVar('--muted'), acc = cssVar('--accent'), b = bodyShape(p), H = b.H, S = b.S;
+  const k = Math.min((h - 60) / H, (w - 40) / (S * 1.08)), cx = w / 2, gy = h - 34, X = x => cx + x * k, Y = y => gy - y * k;
+  const look = Object.assign({ skin: 1, hair: 'short', hairCol: '#5a3a22', beard: 'none', shirt: acc, shorts: '#3b4252' }, DB.settings.look || {});
+  const skin = SKINS[look.skin] || SKINS[1], shirt = [look.shirt, look.shirt, look.shirt], shorts = [shade(look.shorts, -0.25), look.shorts, shade(look.shorts, 0.15)];
+  // a tapered limb from a to b (cm), shaded like a cylinder
+  const limb = (ax, ay, bx, by, ra, rb, col) => {
+    const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L, mx = (ax + bx) / 2, my = (ay + by) / 2, rm = (ra + rb) / 2;
+    const g = ctx.createLinearGradient(X(mx - nx * rm), Y(my - ny * rm), X(mx + nx * rm), Y(my + ny * rm));
+    g.addColorStop(0, col[0]); g.addColorStop(0.45, col[2]); g.addColorStop(0.75, col[1]); g.addColorStop(1, col[0]);
+    ctx.beginPath(); ctx.moveTo(X(ax + nx * ra), Y(ay + ny * ra)); ctx.lineTo(X(bx + nx * rb), Y(by + ny * rb)); ctx.lineTo(X(bx - nx * rb), Y(by - ny * rb)); ctx.lineTo(X(ax - nx * ra), Y(ay - ny * ra)); ctx.closePath();
+    ctx.fillStyle = g; ctx.fill();
+    [[ax, ay, ra], [bx, by, rb]].forEach(([x, y, rr]) => { ctx.beginPath(); ctx.arc(X(x), Y(y), rr * k, 0, Math.PI * 2); ctx.fill(); });
+  };
+  const shY = 0.818 * H, hipY = 0.53 * H, kneeY = 0.285 * H, ankY = 0.039 * H, hx = b.hipW * 0.27;
+  [-1, 1].forEach(sd => { // legs: thigh and shank, then a climbing shoe; shorts over the upper thigh
+    const kx = sd * (hx + 1.5), ax = sd * (hx + 2.5);
+    limb(sd * hx, hipY, kx, kneeY, b.rTh * 1.15, b.rTh * 0.75, skin); limb(kx, kneeY, ax, ankY + 3, b.rSh * 1.1, b.rSh * 0.55, skin);
+    ctx.beginPath(); ctx.ellipse(X(ax + sd * 2), Y(ankY / 2 + 1), 6 * k, 4 * k, 0, 0, Math.PI * 2); ctx.fillStyle = '#1f2937'; ctx.fill();
+    limb(sd * hx, hipY + 2, sd * (hx + 0.6), hipY - 0.12 * H, b.rTh * 1.22, b.rTh * 1.05, shorts);
   });
-  ctx.beginPath(); // trunk
-  ctx.moveTo(X(-shW / 2), Y(shY + 3)); ctx.lineTo(X(shW / 2), Y(shY + 3)); ctx.lineTo(X(hipW / 2), Y(hipY)); ctx.lineTo(X(-hipW / 2), Y(hipY)); ctx.closePath();
-  ctx.fillStyle = acc; ctx.fill(); ctx.lineJoin = 'round'; ctx.lineWidth = 8 * k * bulk; ctx.strokeStyle = acc; ctx.stroke();
-  ctx.beginPath(); ctx.arc(X(0), Y(0.935 * H), 0.065 * H * k, 0, Math.PI * 2); ctx.fill(); // head
-  ctx.globalAlpha = 1;
+  [-1, 1].forEach(sd => { // arms out to the sides: upper arm, forearm, hand
+    const s0 = sd * b.shW / 2, e = sd * (b.shW / 2 + b.len.upperArm), wr = sd * (b.shW / 2 + b.len.upperArm + b.len.forearm), tip = sd * (b.shW / 2 + b.arm);
+    limb(s0, shY, e, shY, b.rUA * 1.15, b.rUA * 0.8, skin); limb(e, shY, wr, shY, b.rFA * 1.2, b.rFA * 0.7, skin);
+    limb(wr, shY, tip - sd * 2, shY, b.rFA * 0.75, b.rFA * 0.45, skin);
+    limb(s0, shY, sd * (b.shW / 2 + b.len.upperArm * 0.45), shY, b.rUA * 1.3, b.rUA * 1.1, shirt); // sleeve
+  });
+  // trunk: shoulders, chest, waist, hips (a T-shirt), neck and head
+  ctx.beginPath();
+  ctx.moveTo(X(-b.shW / 2 - b.rUA * 0.6), Y(shY + 2));
+  ctx.quadraticCurveTo(X(0), Y(shY + 6), X(b.shW / 2 + b.rUA * 0.6), Y(shY + 2));
+  ctx.quadraticCurveTo(X(b.chest / 2 + 1), Y(0.72 * H), X(b.waist / 2), Y(0.6 * H));
+  ctx.quadraticCurveTo(X(b.hips / 2 + 1), Y(hipY + 4), X(b.hips / 2), Y(hipY - 2));
+  ctx.lineTo(X(-b.hips / 2), Y(hipY - 2));
+  ctx.quadraticCurveTo(X(-b.hips / 2 - 1), Y(hipY + 4), X(-b.waist / 2), Y(0.6 * H));
+  ctx.quadraticCurveTo(X(-b.chest / 2 - 1), Y(0.72 * H), X(-b.shW / 2 - b.rUA * 0.6), Y(shY + 2));
+  ctx.closePath();
+  const tg = ctx.createLinearGradient(X(-b.chest / 2), 0, X(b.chest / 2), 0);
+  tg.addColorStop(0, 'rgba(0,0,0,.25)'); tg.addColorStop(0.5, 'rgba(255,255,255,.12)'); tg.addColorStop(1, 'rgba(0,0,0,.25)');
+  ctx.fillStyle = look.shirt; ctx.fill(); ctx.fillStyle = tg; ctx.fill();
+  ctx.fillStyle = shorts[1]; ctx.fillRect(X(-b.hips / 2), Y(hipY + 4), b.hips * k, 6 * k); // waistband
+  limb(0, shY + 1, 0, 0.87 * H, 0.03 * H, 0.028 * H, skin); // neck
+  ctx.beginPath(); ctx.ellipse(X(0), Y(0.935 * H), 0.045 * H * k, 0.064 * H * k, 0, 0, Math.PI * 2);
+  const hg = ctx.createRadialGradient(X(-0.015 * H), Y(0.95 * H), 2, X(0), Y(0.935 * H), 0.07 * H * k); hg.addColorStop(0, skin[2]); hg.addColorStop(1, skin[0]);
+  ctx.fillStyle = hg; ctx.fill();
+  drawHead(ctx, X, Y, k, H, look, skin);
   // measurements
   const dim = (x1, y1, x2, y2, label, lx, ly) => {
     ctx.strokeStyle = muted; ctx.lineWidth = 1; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.setLineDash([]);
     ctx.fillStyle = ink; ctx.font = '600 13px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, lx, ly);
   };
-  const ys = Y(shY) + 5 * bulk * k + 10; // arm span, just under the arms
-  dim(X(-S / 2), ys, X(S / 2), ys, `${fmt(S, 0)} cm` + (p.ape != null ? ` (${p.ape >= 0 ? '+' : ''}${fmt(p.ape, 0)})` : ''), X(-S / 2 + arm * 0.45), ys + 13);
-  dim(X(S / 2) + 14, Y(0), X(S / 2) + 14, Y(H), `${fmt(H, 0)} cm`, Math.min(w - 30, X(S / 2) + 40), Y(H / 2));
+  if (p.span) { const ys = Y(shY) + b.rUA * 1.4 * k + 10; dim(X(-S / 2), ys, X(S / 2), ys, `${fmt(S, 0)} cm` + (p.ape != null ? ` (${p.ape >= 0 ? '+' : ''}${fmt(p.ape, 0)})` : ''), X(-S / 2 + b.arm * 0.45), ys + 13); }
+  if (p.h) dim(X(S / 2) + 14, Y(0), X(S / 2) + 14, Y(H), `${fmt(H, 0)} cm`, Math.min(w - 30, X(S / 2) + 40), Y(H / 2));
   ctx.strokeStyle = muted; ctx.beginPath(); ctx.moveTo(10, gy); ctx.lineTo(w - 10, gy); ctx.stroke();
-  if (p.bw) { ctx.fillStyle = muted; ctx.font = '12px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(`${fmt(p.bw, 1)} kg` + (sc.fatPct ? ` · ${fmt(sc.fatPct, 1)}% fat` : ''), cx, gy + 16); }
+  ctx.fillStyle = muted; ctx.font = '12px system-ui, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText(p.h && p.bw ? `${fmt(p.bw, 1)} kg` + (p.sc.fatPct ? ` · ${fmt(p.sc.fatPct, 1)}% fat` : '') : 'Example body: enter your height, arm span and bodyweight', cx, gy + 16);
 }
 function initProfile() {
-  const sc = DB.settings.scan || {};
+  const sc = DB.settings.scan || {}, look = DB.settings.look || {};
+  $$('#profLook [data-look]').forEach(el => { if (look[el.dataset.look] != null) el.value = look[el.dataset.look]; });
+  $('#profLook').addEventListener('input', e => { const k = e.target.dataset.look; if (!k) return; DB.settings.look = Object.assign({}, DB.settings.look, { [k]: k === 'skin' ? +e.target.value : e.target.value }); save(); refreshProfile(); });
   SCAN.forEach(([id, k]) => { $('#' + id).value = sc[k] || ''; });
   SCAN.forEach(([id, k]) => $('#' + id).addEventListener('change', e => {
     const s = DB.settings.scan = DB.settings.scan || {}, v = e.target.value;
@@ -4026,7 +4117,7 @@ function showWelcome() {
     const pr = curProfile(); pr.name = name; pr.emoji = $('#wlEmoji').value; saveProfiles();
     DB.settings.modules = {}; $$('#wlMods [data-mod]').forEach(c => DB.settings.modules[c.dataset.mod] = c.checked);
     DB.settings.equip = {}; $$('#wlEq [data-eq]').forEach(c => DB.settings.equip[c.dataset.eq] = c.checked); renderEqSet(); renderMissions(true); applyModules(); renderModList();
-    if (bw >= 30 && bw <= 250) { DB.settings.bw = Math.round(bw * 10) / 10; $('#sBw').value = DB.settings.bw; }
+    if (bw >= 30 && bw <= 250) { DB.settings.bw = Math.round(bw * 10) / 10; bodyweightSet(); $('#sBw').value = DB.settings.bw; }
     save(); renderProfiles(); document.title = 'FingerLab · ' + name; o.remove();
     if (inj) { switchView('settings'); setTimeout(() => $('#iHand').scrollIntoView({ behavior: 'smooth', block: 'center' }), 60); toast('Log your injury here to switch on rehab mode'); }
     else toast('Connect your Progressor, or try Demo mode, to start');
@@ -4132,7 +4223,11 @@ function init() {
     DB.settings.params[t][k] = zeroOK ? Math.max(0, isFinite(v) ? v : 0) : Math.max(1, v || 1); e.target.value = DB.settings.params[t][k]; save();
   });
   ['hand', 'bothMode', 'grip', 'edge', 'isoFinger', 'setup'].forEach(id => $('#' + id).addEventListener('change', e => { DB.settings[id] = id === 'edge' ? +e.target.value : e.target.value; save(); renderIsoNote(); updateWarn(); renderHelper(); renderProgram(); renderWarmup(); renderRehabMax(); }));
-  $('#sBw').addEventListener('change', e => { DB.settings.bw = +e.target.value || 70; save(); refreshProfile(); });
+  $('#sBw').addEventListener('change', e => {
+    const v = +e.target.value; if (!(v >= 20)) { e.target.value = DB.settings.bw; return; }
+    DB.settings.bw = v; const n = bodyweightSet(); save(); refreshProfile();
+    if (n) toast(`${n} earlier result${n === 1 ? '' : 's'} now use${n === 1 ? 's' : ''} ${fmt(v, 1)} kg instead of the 70 kg placeholder`, 5000);
+  });
   initProfile();
   ['sHeight:heightCm', 'sSpan:spanCm'].forEach(x => { const [id, k] = x.split(':'); $('#' + id).addEventListener('change', e => { const v = +e.target.value; if (v >= 100 && v <= 240) DB.settings[k] = v; else delete DB.settings[k]; save(); refreshProfile(); }); });
   $('#sPrep').addEventListener('change', e => { DB.settings.prep = Math.min(30, Math.max(2, +e.target.value || 5)); e.target.value = DB.settings.prep; save(); });
@@ -4198,7 +4293,7 @@ function init() {
 
 /* ================= update check ================= */
 // GitHub Pages and the browser may serve an old copy for a while. BUILD is set by tools/stamp_build.py before each commit.
-const BUILD = '06d8f74b2dd7';
+const BUILD = 'a5c2b6b78a41';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

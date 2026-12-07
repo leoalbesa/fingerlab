@@ -28,7 +28,7 @@ Sections are marked `/* ================= name ================= */`, in this or
 | Section | Main functions | Notes |
 | --- | --- | --- |
 | helpers | `$`, `$$`, `confirmTap`, `toast`, `fmt`, `todayStr`, `dayNum`, `addDays` | Shared helpers and dates. `confirmTap` is the tap-again confirmation. |
-| storage | `load`, `save`, `readProfileData`, `writeProfileData` | `DB` is the active profile's data. Force traces are stored under their own keys. |
+| storage | `load`, `save`, `readProfileData`, `writeProfileData`, `bodyweightSet`, `setSessionBw` | `DB` is the active profile's data. Force traces are stored under their own keys. Until a bodyweight is entered, tests use a 70 kg placeholder and are marked `bwGuess`; they take the real bodyweight (and their % BW) as soon as it is entered. |
 | profiles | `switchProfile`, `renderProfiles` | Clinic mode, up to 300 profiles. |
 | move data between profiles | `initMove`, `moveSelected`, `mergeSelected` | |
 | sections the user can switch on/off | `applyModules`, `MOD(k)` | Game, weight, Kilter, outdoor, taping. |
@@ -46,7 +46,7 @@ Sections are marked `/* ================= name ================= */`, in this or
 | push missions | `renderMissions`, `missionFor`, `EXERCISES`, `LADDER` | Daily missions and the handstand road. |
 | test calendar | `testsOn`, `requiredHands`, `testDone` | `requiredHands()` alone decides which hands a test needs. |
 | game layer, game: quests, player card, trophies | `gameState`, `runGame`, `celebrate`, `initGame` | XP, levels, badges, ranks, popups. All-round grade badges are generated from `GRADES` (`GRADE_BADGES`), one per full grade from 6a up. |
-| profile: body, scan results and your climber | `refreshProfile`, `drawCharacter`, `initProfile` | Bodyweight, height, arm span (`DB.settings.bw`, `heightCm`, `spanCm`) and an optional scan (`DB.settings.scan`). The Kilter beta reads them. |
+| profile: body, scan results and your climber | `refreshProfile`, `bodyShape`, `drawCharacter`, `drawHead`, `initProfile` | Bodyweight, height, arm span (`DB.settings.bw`, `heightCm`, `spanCm`), an optional scan (`DB.settings.scan`, segmental lean mass moves the muscle) and the look (`DB.settings.look`). The Kilter beta reads them. A section the user can switch off. |
 | ambient music | `musicPlay`, `musicSync` | Original 8-bit tunes (Web Audio). |
 | language picker and welcome screen | `initLangPicker`, `showWelcome` | |
 | app shell: views and init | `switchView`, `init` | Wires the buttons and forms. |
