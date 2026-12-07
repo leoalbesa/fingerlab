@@ -659,8 +659,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="translations.js?v=32c0e06f81b2"></script>
-<script src="i18n.js?v=32c0e06f81b2"></script>
+<script src="translations.js?v=2ebaabd6c88e"></script>
+<script src="i18n.js?v=2ebaabd6c88e"></script>
 <script>
 /* ================= helpers ================= */
 const $ = s => document.querySelector(s);
@@ -2627,11 +2627,17 @@ function kilterFromAurora(d) {
   const sent = new Set(sends.map(key)), proj = {};
   atts.filter(a => !sent.has(key(a))).forEach(a => { const p = proj[key(a)] || (proj[key(a)] = { n: 0 }); p.n += +a.count || 1; p.a = a; });
   Object.values(proj).forEach(({ a, n }) => {
-    const lib = kLib().climbs[a.climb], g = lib ? parseGrade((lib.g || {})[a.angle]) : null;
+    const g = parseGrade(gradeAt(a.climb, +a.angle));
     if (g == null) { skipped++; return; }
     climbs.push({ date: at(a).slice(0, 10), name: a.climb, grade: g, angle: +a.angle, result: 'project', tries: n });
   });
   return { climbs, skipped };
+}
+// a climb's grade at an angle from the hold library or the full catalog; with none at that angle, the nearest angle's
+function gradeAt(name, angle) {
+  const row = !climbData(name) && kv.catalog ? kv.catalog.find(r => r[0] === name) : null, c = climbData(name) || (row && fromCatalog(row));
+  const g = (c && c.g) || {}, near = Object.keys(g).sort((a, b) => Math.abs(a - angle) - Math.abs(b - angle))[0];
+  return near == null ? null : g[near];
 }
 function addClimbs({ climbs, skipped }) {
   const keyOf = c => c.date + '|' + (c.name || '').toLowerCase() + '|' + c.angle;
@@ -3006,7 +3012,6 @@ function betaSolve(name, angle, relax = 1) {
   const n = holds.length, starts = [], fins = [];
   holds.forEach((p, i) => { if (p.r === 's') starts.push(i); if (p.r === 'f') fins.push(i); });
   if (!starts.length || !fins.length) return { error: 'This climb has no start or finish holds' };
-  const handOK = i => holds[i].r !== 'p';
   const cap = (i, h) => { const p = holds[i]; let k = HOLD_CAP[p.type] ?? 1; if (p.type === 'sloper') k -= angle / 90; if (p.type === 'edge' && p.w && p.w < 3) k *= 0.85; return B.cap[h] * Math.max(0.3, k); };
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y), mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
   const pt = (i, d) => i >= 0 ? { x: holds[i].x, y: holds[i].y, d } : null;
@@ -3020,14 +3025,29 @@ function betaSolve(name, angle, relax = 1) {
   }
   const effort = ld => [0, 1].reduce((t, k) => { const st = ld.st, l = ld.l[k]; return l ? t + 3 * (l.kg / cap(st[k], k ? 'R' : 'L')) ** 2 : t; }, 0)
     + [2, 3].reduce((t, k) => t + (ld.l[k] ? (ld.l[k].pull ? 1.5 : 0) + 0.15 * (ld.l[k].kg / B.kg) ** 2 : 0), 0);
-  // How a climber reads the problem: use its holds in order (passing one by costs), match only on big holds or the finish,
-  // take a hold with the hand its side faces (a sidepull; the other hand makes it a gaston), undercling only with high feet.
-  const handHolds = holds.map((p, i) => p.r === 'h' ? i : -1).filter(i => i >= 0);
+  // How a climber reads the problem: the hand holds are taken one by one, in the order they lead from the start to the
+  // finish, usually hand over hand (the lower hand goes); a hold is only passed by at a high cost. Matching is rare: on the
+  // finish, or on a jug when needed. A hold is taken with the hand its side faces (a sidepull; the other hand makes it a
+  // gaston), and an undercling needs high feet.
+  const sx = mean(starts.map(i => holds[i].x)), sy = mean(starts.map(i => holds[i].y)), fx = mean(fins.map(i => holds[i].x)), fy = mean(fins.map(i => holds[i].y));
+  const dl = Math.hypot(fx - sx, fy - sy) || 1, along = i => ((holds[i].x - sx) * (fx - sx) + (holds[i].y - sy) * (fy - sy)) / dl;
+  // holds at about the same stage form one rung, taken in either order (two holds side by side)
+  const seq = holds.map((p, i) => i).filter(i => holds[i].r === 'h' || holds[i].r === 'f').sort((a, b) => along(a) - along(b));
+  const rungs = []; for (const i of seq) { const r = rungs[rungs.length - 1]; if (r && along(i) - along(r[0]) < 6 && holds[i].r === holds[r[0]].r) r.push(i); else rungs.push([i]); }
+  const rungOf = new Map(rungs.flatMap((r, k) => r.map(i => [i, k]))), progress = st => Math.max(rungOf.get(st[0]) ?? -1, rungOf.get(st[1]) ?? -1);
   const SIDE = { right: 1, 'up-right': 1, 'down-right': 1, left: -1, 'up-left': -1, 'down-left': -1 };
+  function nextHolds(st) { // [hold, extra cost]: the rest of this rung, the next rung, or the one after; each hold passed by costs 6
+    const p = progress(st), out = [], free = k => rungs[k].filter(i => i !== st[0] && i !== st[1]);
+    const left = p >= 0 ? 6 * free(p).length : 0;
+    if (p >= 0) for (const i of free(p)) out.push([i, 0]);
+    if (p + 1 < rungs.length) for (const i of rungs[p + 1]) out.push([i, left]);
+    if (p + 2 < rungs.length && holds[rungs[p + 1][0]].r !== 'f') for (const i of rungs[p + 2]) out.push([i, left + 6 * rungs[p + 1].length]);
+    return out;
+  }
   function reading(t, hand, st) {
-    const p = holds[t], top = Math.max(holds[st[0]].y, holds[st[1]].y);
-    let c = 4 * handHolds.filter(i => i !== t && holds[i].y > top + 4 && holds[i].y < p.y - 4).length;
-    if (t === st[1 - hand]) c += p.r === 'f' ? 0.3 : p.type === 'jug' ? 0.8 : 1.5;
+    const p = holds[t];
+    let c = t === st[1 - hand] ? (p.r === 'f' ? 0.3 : p.type === 'jug' ? 4 : 12) : 0;
+    if (holds[st[hand]].y > holds[st[1 - hand]].y + 6 && p.r !== 'f') c += 1.2; // moving the top hand again (a bump): the low hand usually goes
     const side = SIDE[p.dir] || 0; if (side && side !== (hand ? 1 : -1)) c += 0.7;
     if (/down/.test(p.dir) && ![st[2], st[3]].some(f => f >= 0 && holds[f].y > p.y - 30)) c += 1;
     return c;
@@ -3042,9 +3062,10 @@ function betaSolve(name, angle, relax = 1) {
       const hs = dist(L, R); if (hs > B.span * 0.97) return false;
       s += Math.pow(hs / B.span, 6);
       if (L.x > R.x + 4) s += 1.5; // crossed hands
+      const lo = Math.min(L.y, R.y), hi = Math.max(L.y, R.y);
       for (const f of fs) {
-        if (Math.max(dist(f, L), dist(f, R)) > reach * 1.02 || f.y > Math.min(L.y, R.y) + 4) return false;
-        if (f.y > Math.min(L.y, R.y) - 8) s += 2.5; // foot at hand height: heel or toe hook
+        if (Math.max(dist(f, L), dist(f, R)) > reach * 1.02 || f.y > hi - 10) return false; // feet stay below the top hand
+        if (f.y > lo - 8) s += 1 + (f.y - lo + 8) / 16; // a high step past the lower hand: that hand presses, a rockover
       }
       if (fs.length) {
         const fm = fs.length === 2 ? mid(fs[0], fs[1]) : fs[0], d = dist(hm, fm);
@@ -3068,7 +3089,7 @@ function betaSolve(name, angle, relax = 1) {
   const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (; ;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l].f < heap[m].f) m = l; if (r < heap.length && heap[r].f < heap[m].f) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
   const best = new Map(), from = new Map();
   const sh = starts.length === 1 ? [starts[0], starts[0]] : [...starts].sort((a, b) => holds[a].x - holds[b].x).slice(0, 2);
-  const feetOK = (f, lh, rh) => f < 0 || holds[f].r === 'p' || holds[f].y < Math.min(holds[lh].y, holds[rh].y) - 12;
+  const feetOK = (f, lh, rh) => f < 0 || holds[f].r === 'p' || holds[f].y < Math.max(holds[lh].y, holds[rh].y) - 20; // a hand hold can be a foot once it is well below your top hand
   for (let lf = -1; lf < n; lf++) for (let rf = -1; rf < n; rf++) {
     if (!feetOK(lf, sh[0], sh[1]) || !feetOK(rf, sh[0], sh[1])) continue;
     const s = stance(sh[0], sh[1], lf, rf); if (s === Infinity) continue;
@@ -3085,18 +3106,21 @@ function betaSolve(name, angle, relax = 1) {
       if (ng < (best.get(k) ?? Infinity)) { best.set(k, ng); from.set(k, [st, move]); push({ st: ns, g: ng, f: ng + heur(ns[0], ns[1]) }); }
     };
     const offH = [letGo(st, 0), letGo(st, 1)], offF = [st[2] >= 0 ? letGo(st, 2) : 0, st[3] >= 0 ? letGo(st, 3) : 0];
-    for (let t = 0; t < n; t++) {
-      if (handOK(t)) for (const hand of [0, 1]) {
+    const targets = [...nextHolds(st), [st[0], 0], [st[1], 0]]; // forward in the order, or a match
+    for (const [t, pass] of targets) {
+      for (const hand of [0, 1]) {
         const cur = st[hand], other = holds[st[1 - hand]]; if (t === cur) continue;
         const d = dist(other, holds[t]), stretch = d / B.span, md = dist(holds[cur], holds[t]), ns = hand ? [lh, t, lf, rf] : [t, rh, lf, rf];
-        if (stretch > 1.15 * relax || md > B.arm * 2.6) continue;
+        if (stretch > 1.15 * relax || md > B.arm * 3.2) continue; // the body moves up with the hand, so a hand can travel well past one arm length
         // static if you can stand up to it from your feet with the other hand on; otherwise a deadpoint or dyno
         // with no feet on it is a campus move: about one arm length at most
         const fs = [lf, rf].filter(f => f >= 0).map(f => holds[f]), fromFeet = fs.length ? Math.max(...fs.map(f => dist(f, holds[t]))) / reach : null;
         if (fs.length ? fromFeet > 1.15 * relax : md > B.arm * relax) continue;
         const dyn = stretch > 0.95 || !fs.length || fromFeet > 0.95, over = Math.max(0, (fromFeet ?? 1.1) - 0.95, stretch - 0.95);
-        tryMove(ns, 1 + 1.2 * (md / B.arm) ** 3 + (dyn ? 2.5 + 40 * over ** 2 + 0.3 * offH[hand] : offH[hand]) + reading(t, hand, st), { limb: hand ? 'RH' : 'LH', to: t, dyn });
+        tryMove(ns, 1 + pass + 0.3 * md / B.arm + (dyn ? 2.5 + 40 * over ** 2 + 0.3 * offH[hand] : offH[hand]) + reading(t, hand, st), { limb: hand ? 'RH' : 'LH', to: t, dyn });
       }
+    }
+    for (let t = 0; t < n; t++) {
       for (const foot of [2, 3]) {
         if (t === st[foot] || !feetOK(t, lh, rh)) continue;
         const ns = [...st]; ns[foot] = t; tryMove(ns, 0.6 + 0.5 * offF[foot - 2] + (holds[t].type === 'foot_chip' ? 0.2 : 0), { limb: foot === 2 ? 'LF' : 'RF', to: t });
@@ -3134,16 +3158,17 @@ function climberPose(t) {
     return { x: A.x + (C.x - A.x) * e, y: A.y + (C.y - A.y) * e, d: d + lift };
   };
   const LH = end(0, 1.5), RH = end(1, 1.5), f = bodyFrame(LH, RH, end(2, 1), end(3, 1), B, th);
-  // two-bone IK: the elbow or knee sits where both segments fit, bent away from the wall and outwards
-  const ik = (r, t2, a, c, out) => {
+  // two-bone IK: the elbow or knee sits where both segments fit, bent towards the hint [x, y, d]:
+  // elbows out, down and away from the wall; knees forward into the wall, up and slightly out (not frog legs)
+  const ik = (r, t2, a, c, [hx, hy, hd]) => {
     const dx = t2.x - r.x, dy = t2.y - r.y, dd = t2.d - r.d, L = Math.hypot(dx, dy, dd) || 1, l = Math.min(L, a + c - 0.01);
     const along = (a * a - c * c + l * l) / (2 * l), hgt = Math.sqrt(Math.max(0, a * a - along * along));
-    const ax = dx / L, ay = dy / L, az = dd / L; let bx = out, by = -0.3, bz = 1; const dot = bx * ax + by * ay + bz * az; bx -= dot * ax; by -= dot * ay; bz -= dot * az;
+    const ax = dx / L, ay = dy / L, az = dd / L; let bx = hx, by = hy, bz = hd; const dot = bx * ax + by * ay + bz * az; bx -= dot * ax; by -= dot * ay; bz -= dot * az;
     const bl = Math.hypot(bx, by, bz) || 1;
     return { x: r.x + ax * along + bx / bl * hgt, y: r.y + ay * along + by / bl * hgt, d: r.d + az * along + bz / bl * hgt };
   };
   const ua = B.arm * 0.47, fa = B.arm * 0.53, th2 = B.leg * 0.5;
-  return Object.assign(f, { LH, RH, com: comOf(f, LH, RH), lE: ik(f.lS, LH, ua, fa, -1), rE: ik(f.rS, RH, ua, fa, 1), lK: ik(f.lP, f.LF, th2, th2, -1), rK: ik(f.rP, f.RF, th2, th2, 1) });
+  return Object.assign(f, { LH, RH, com: comOf(f, LH, RH), lE: ik(f.lS, LH, ua, fa, [-1, -0.5, 0.6]), rE: ik(f.rS, RH, ua, fa, [1, -0.5, 0.6]), lK: ik(f.lP, f.LF, th2, th2, [-0.45, 0.35, -0.8]), rK: ik(f.rP, f.RF, th2, th2, [0.45, 0.35, -0.8]) });
 }
 // The climber on the board, drawn like the Profile figure: tapered, shaded limbs with your body's thickness and your look,
 // painted far to near so arms and legs overlap correctly. Facing the wall, so from the front you see the back of the head.
@@ -4413,7 +4438,7 @@ function init() {
 
 /* ================= update check ================= */
 // GitHub Pages and the browser may serve an old copy for a while. BUILD is set by tools/stamp_build.py before each commit.
-const BUILD = '32c0e06f81b2';
+const BUILD = '2ebaabd6c88e';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

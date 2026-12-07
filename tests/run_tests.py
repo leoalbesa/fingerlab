@@ -290,6 +290,8 @@ def flow_kilter_import(app):
     page.evaluate("() => document.querySelectorAll('.celebrate').forEach(e => e.remove())")
     page.fill('#kSearch', 'catalog')
     check(page.evaluate("() => [...$('#kSearchList').options].map(o => o.value).join()") == 'Catalog Test · someone', 'the catalog is searchable by name')
+    check(page.evaluate("() => [gradeAt('Dyno Test', 40), gradeAt('Dyno Test', 25), gradeAt('Catalog Test', 40) != null, gradeAt('Nowhere', 40)]") == ['7a', '6c', True, None],
+          'a tried climb gets its grade from the library, the catalog or the nearest angle')
     page.fill('#kSearch', 'Catalog Test · someone'); page.dispatch_event('#kSearch', 'input'); page.wait_for_timeout(300)
     check(page.evaluate("() => kv.list[kv.i].name") == 'Catalog Test' and page.evaluate('() => kv.beta && kv.beta.moves && kv.beta.moves.length > 0'), 'a found climb shows in 3D with its beta')
     page.click('#kLogIt'); page.click('#btnSaveClimb'); page.wait_for_timeout(300)
