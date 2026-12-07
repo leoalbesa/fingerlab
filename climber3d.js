@@ -7,6 +7,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const MODEL_H = 1.81, MODEL_SPAN = 1.86; // the base character's height and fingertip span, metres
 const SKIN_MEAN = new THREE.Color(0.3875, 0.176, 0.0822); // its texture's average skin colour (linear)
+const TOPS = { none: 0, tank: 1, tee: 2, long: 3 };
 const HAIRS = { short: 'Hair_SimpleParted', long: 'Hair_Long', bun: 'Hair_Long', shaved: 'Hair_Buzzed' };
 // body parts by bone, for the thickness of each segment and where the t-shirt and shorts go
 const PART = { upperarm: 'ua', lowerarm: 'fa', thigh: 'th', calf: 'sh', spine_02: 'chest', spine_03: 'chest', spine_01: 'waist', pelvis: 'hips' };
@@ -31,51 +32,50 @@ class Climber {
     scene.updateMatrixWorld(true); // each bone's rest orientation, to know where its front and its bend are
     this.restWQ = new Map(Object.values(this.bones).map(b => [b, b.getWorldQuaternion(new THREE.Quaternion())]));
     this.meshes = {}; scene.traverse(o => { if (o.isSkinnedMesh) { this.meshes[o.name] = o; o.frustumCulled = false; } });
-    this.uniforms = { uSkin: { value: new THREE.Color() }, uShirt: { value: new THREE.Color() }, uShorts: { value: new THREE.Color() } };
+    this.uniforms = { uSkin: { value: new THREE.Color() }, uShirt: { value: new THREE.Color() }, uShorts: { value: new THREE.Color() }, uTop: { value: 2 }, uHem: { value: 0.72 } };
     this.body = this.meshes.SuperHero_Male || Object.values(this.meshes).find(m => m.material.name === 'MI_Skin');
     this.prepareBody();
     for (const name of Object.values(HAIRS).concat('Hair_Beard')) if (this.meshes[name]) this.meshes[name].material = this.meshes[name].material.clone();
   }
-  // per vertex: which bone part it belongs to and whether it is under the t-shirt or the shorts (from the rest pose)
+  // per vertex: which body part (bone) it belongs to, for its thickness; the clothes are cut in the shader from where the
+  // point sits on the model at rest (T-pose, metres: y up from the floor, x to its left, arms out along x)
   prepareBody() {
-    const m = this.body, geo = m.geometry, pos = geo.attributes.position, si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight, n = pos.count;
-    const parts = m.skeleton.bones.map(b => partOf(b.name)), names = m.skeleton.bones.map(b => b.name);
-    const cloth = new Float32Array(n * 3), weights = [];
+    const m = this.body, geo = m.geometry, si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight, n = geo.attributes.position.count;
+    const parts = m.skeleton.bones.map(b => partOf(b.name)), weights = [];
     for (let i = 0; i < n; i++) {
-      const y = pos.getY(i), w = {}; let torso = 0, thigh = 0, foot = 0;
-      for (let k = 0; k < 4; k++) {
-        const b = si.getComponent(i, k), wt = sw.getComponent(i, k); if (!wt) continue;
-        const pt = parts[b]; if (pt) w[pt] = (w[pt] || 0) + wt;
-        if (/^(spine|pelvis)/.test(names[b])) torso += wt;
-        if (/^(thigh|pelvis)/.test(names[b])) thigh += wt;
-        if (/^(foot|ball)/.test(names[b])) foot += wt;
-      }
+      const w = {};
+      for (let k = 0; k < 4; k++) { const b = si.getComponent(i, k), wt = sw.getComponent(i, k), pt = parts[b]; if (wt && pt) w[pt] = (w[pt] || 0) + wt; }
       weights.push(w);
-      cloth[i * 3] = y > 0.9 && y < 1.47 ? torso : 0; // a tank top (its edge is where the trunk's weight crosses 1/2)
-      cloth[i * 3 + 1] = y > 0.6 && y <= 1.0 ? Math.min(1, thigh * 1.25) : 0; // climbing shorts: the hem is cut at mid-thigh in the shader
-      cloth[i * 3 + 2] = y < 0.16 ? Math.min(1, foot * 1.5) : 0; // climbing shoes
     }
-    geo.setAttribute('cloth', new THREE.BufferAttribute(cloth, 3));
     geo.setAttribute('inflate', new THREE.BufferAttribute(new Float32Array(n), 1));
     this.partWeights = weights;
     this.partRadius = this.measureRadii();
     const u = this.uniforms, mat = m.material = m.material.clone();
     mat.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, u);
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 cloth;\nattribute float inflate;\nvarying vec3 vCloth;\nvarying float vRestY;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCloth = cloth;\nvRestY = position.y;\ntransformed += normalize(objectNormal) * inflate;');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uSkin, uShirt, uShorts;\nvarying vec3 vCloth;\nvarying float vRestY;')
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float inflate;\nvarying vec3 vRest;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position;\ntransformed += normalize(objectNormal) * inflate;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uSkin, uShirt, uShorts;\nuniform float uTop, uHem;\nvarying vec3 vRest;')
         .replace('#include <map_fragment>', `#ifdef USE_MAP
   vec4 texel = texture2D(map, vMapUv);
   float lum = dot(texel.rgb, vec3(.299, .587, .114)), sat = max(texel.r, max(texel.g, texel.b)) - min(texel.r, min(texel.g, texel.b));
-  float briefs = (1.0 - smoothstep(0.03, 0.06, sat)) * (1.0 - smoothstep(0.09, 0.14, lum));
   vec3 skin = uSkin * pow(texel.rgb / vec3(${SKIN_MEAN.r}, ${SKIN_MEAN.g}, ${SKIN_MEAN.b}), vec3(0.55));
-  float hem = fwidth(vRestY) * 1.5, band = smoothstep(0.72 - hem, 0.72 + hem, vRestY) * step(0.3, vCloth.y);
-  float shorts = max(briefs, band), top = smoothstep(0.45, 0.55, vCloth.x) * smoothstep(0.96 - hem, 0.96 + hem, vRestY), shade = 0.9; // cloth is one even colour: the lighting gives it its form
-  vec3 col = mix(skin, uShorts * shade, shorts);
-  col = mix(col, uShirt * shade, top * (1.0 - shorts));
-  float shoe = smoothstep(0.4, 0.6, vCloth.z) * smoothstep(0.13 + hem, 0.13 - hem, vRestY);
-  col = mix(col, mix(vec3(0.03), vec3(0.45, 0.06, 0.04), step(0.035, vRestY) * step(vRestY, 0.06)), shoe); // black shoes with a red rand
+  float x = abs(vRest.x), y = vRest.y, e = fwidth(y) * 1.5 + 0.002;
+  #define CUT(v, edge) smoothstep(edge - e, edge + e, v)
+  // the top: uTop 0 none, 1 tank top, 2 T-shirt, 3 long sleeve. Neckline lower at the front, over the shoulders to the neck
+  float neck = 1.47 - 0.03 * step(0.03, vRest.z) + 0.12 * smoothstep(0.07, 0.12, x);
+  float trunk = CUT(y, 0.97) * (1.0 - CUT(y, neck)) * (1.0 - CUT(x, 0.215));
+  float strap = 1.0 - CUT(x, 0.15) * CUT(y, 1.30); // a tank top leaves the shoulders bare
+  float sleeve = (1.0 - CUT(x, uTop > 2.5 ? 0.70 : 0.36)) * CUT(y, 1.30) * CUT(x, 0.15);
+  float top = step(0.5, uTop) * max(trunk * (uTop < 1.5 ? strap : 1.0), uTop > 1.5 ? sleeve : 0.0);
+  // the bottoms: from the waist down to the hem (mid-thigh shorts or ankle-length trousers); the model's briefs too
+  float briefs = (1.0 - smoothstep(0.03, 0.06, sat)) * (1.0 - smoothstep(0.09, 0.14, lum)) * step(0.8, y) * step(y, 1.1);
+  float bottoms = max(briefs, CUT(y, uHem) * (1.0 - CUT(y, 1.0)) * (1.0 - CUT(x, 0.3)));
+  float cuff = step(uHem, 0.5) * (1.0 - CUT(y, uHem + 0.05));
+  float shoe = 1.0 - CUT(y, 0.12);
+  vec3 col = mix(skin, uShirt * 0.9, top);
+  col = mix(col, uShorts * mix(0.9, 0.7, cuff), bottoms); // trousers end in a darker elastic cuff
+  col = mix(col, mix(vec3(0.03), vec3(0.45, 0.06, 0.04), step(0.035, y) * step(y, 0.06)), shoe); // climbing shoes: black, a red rand
   diffuseColor.rgb *= col;
 #endif`);
     };
@@ -104,13 +104,27 @@ class Climber {
     this.scale = h / MODEL_H;
     const arm = (span / h) / (MODEL_SPAN / MODEL_H);
     for (const s of ['l', 'r']) for (const n of ['lowerarm_', 'hand_']) { const b = this.bones[n + s]; if (b) { const r = this.rest.get(b); r.p.copy(r.p0).multiplyScalar(arm); b.position.copy(r.p); } }
-    const inf = this.body.geometry.attributes.inflate, r = this.partRadius, k = body.ratio || {};
-    for (let i = 0; i < inf.count; i++) { let d = 0; for (const [pt, wt] of Object.entries(this.partWeights[i])) d += wt * (r[pt] || 0) * ((k[pt] || 1) - 1); inf.array[i] = d; }
+    this.ratio = body.ratio || {}; this.inflate();
+  }
+  // each point moves along its normal: your body's thickness, plus how loose the clothes over it are (metres)
+  inflate() {
+    const inf = this.body.geometry.attributes.inflate, pos = this.body.geometry.attributes.position, r = this.partRadius, k = this.ratio || {}, c = this.fit || {};
+    for (let i = 0; i < inf.count; i++) {
+      let d = 0; for (const [pt, wt] of Object.entries(this.partWeights[i])) d += wt * (r[pt] || 0) * ((k[pt] || 1) - 1);
+      const x = Math.abs(pos.getX(i)), y = pos.getY(i);
+      if (c.top && y > 0.97 && y < 1.5 && (x < 0.2 || (y > 1.3 && x < c.sleeve))) d += c.top * (x < 0.2 ? 1 : 0.7); // the top hangs a little off the chest and arms
+      if (y > c.hem && y < 1.0 && x < 0.3) d += c.legs * (y < c.hem + 0.05 && c.cuff ? 0.35 : 1); // shorts, or wide trousers gathered in a cuff at the ankle
+      inf.array[i] = d;
+    }
     inf.needsUpdate = true;
   }
   look(look) {
     const u = this.uniforms, c = new THREE.Color();
     u.uSkin.value.set(look.skinHex); u.uShirt.value.set(look.shirt); u.uShorts.value.set(look.shorts);
+    u.uTop.value = TOPS[look.top] ?? 2; u.uHem.value = look.bottom === 'trousers' ? 0.12 : 0.72;
+    const top = u.uTop.value, trousers = look.bottom === 'trousers';
+    const fit = { top: [0, 0.006, 0.009, 0.009][top], sleeve: top === 3 ? 0.7 : 0.36, hem: u.uHem.value, legs: trousers ? 0.016 : 0.01, cuff: trousers };
+    if (JSON.stringify(fit) !== JSON.stringify(this.fit)) { this.fit = fit; this.inflate(); }
     for (const [key, name] of Object.entries(HAIRS)) if (this.meshes[name]) this.meshes[name].visible = false;
     const hair = this.meshes[HAIRS[look.hair] || HAIRS.short], beard = this.meshes.Hair_Beard;
     for (const m of [hair, beard]) if (m) m.material.color.copy(c.set(look.hairCol)).multiplyScalar(1 / 0.28); // the strands' texture is grey: tint it
@@ -196,9 +210,11 @@ class Climber {
       // leg: knee towards the wall, up and out to the side (a frog), never into the board
       const P = this.wpos('thigh_' + s), th = P.distanceTo(this.wpos('calf_' + s)), sh = this.wpos('calf_' + s).distanceTo(this.wpos('foot_' + s));
       // a foot on a hold: the ankle just off and above it; a foot cut loose hangs straight down from the hip (gravity), above the floor
-      const hang = P.clone().add(new THREE.Vector3(0, -(th + sh) * 0.93, 0)).addScaledVector(side, this.inch(0.06)); hang.y = Math.max(hang.y, j.floorY + this.inch(0.08));
+      const hang = P.clone().add(new THREE.Vector3(0, -(th + sh) * 0.97, 0)).addScaledVector(side, -this.inch(0.02)); if (j.legSwing) hang.add(j.legSwing); hang.y = Math.max(hang.y, j.floorY + this.inch(0.08));
       const on = j.footOn[k > 0 ? 0 : 1], ankle = on ? F.clone().addScaledVector(out, this.inch(0.075)).addScaledVector(up, this.inch(0.05)) : hang;
-      const knee = bend(P, ankle, th, sh, up.clone().multiplyScalar(0.45).addScaledVector(side, 0.55).addScaledVector(out, -0.6));
+      const pole = on ? up.clone().multiplyScalar(0.45).addScaledVector(side, 0.55).addScaledVector(out, -0.6) // on a hold: a frog, knee to the wall
+        : out.clone().multiplyScalar(-1).addScaledVector(side, 0.12); // hanging: legs together, knees a little towards the wall
+      const knee = bend(P, ankle, th, sh, pole);
       const gap = this.inch(0.06) - off(knee); if (gap > 0) knee.addScaledVector(out, gap);
       this.aim('thigh_' + s, 'calf_' + s, knee, ankle.clone().sub(knee), BACK); // the shin folds behind the thigh
       this.aim('calf_' + s, 'foot_' + s, ankle);

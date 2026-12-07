@@ -518,8 +518,10 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
         <div><label>Hair</label><select data-look="hair"><option value="short">Short</option><option value="long">Long</option><option value="bun">Bun</option><option value="shaved">Shaved</option></select></div>
         <div><label>Hair colour</label><select data-look="hairCol"><option value="#2b211b">Black</option><option value="#5a3a22">Brown</option><option value="#c8a15a">Blond</option><option value="#9a4a25">Red</option><option value="#9a9a9a">Grey</option></select></div>
         <div><label>Beard</label><select data-look="beard"><option value="none">No beard</option><option value="stubble">Stubble</option><option value="full">Beard</option></select></div>
-        <div><label>T-shirt</label><input data-look="shirt" type="color" value="#2563eb" style="padding:2px;height:38px"></div>
-        <div><label>Shorts</label><input data-look="shorts" type="color" value="#3b4252" style="padding:2px;height:38px"></div>
+        <div><label>Upper body</label><select data-look="top"><option value="tee">T-shirt</option><option value="tank">Tank top</option><option value="long">Long sleeve</option><option value="none">Shirtless</option></select></div>
+        <div><label>Upper body colour</label><input data-look="shirt" type="color" value="#2563eb" style="padding:2px;height:38px"></div>
+        <div><label>Lower body</label><select data-look="bottom"><option value="shorts">Shorts</option><option value="trousers">Trousers</option></select></div>
+        <div><label>Lower body colour</label><input data-look="shorts" type="color" value="#3b4252" style="padding:2px;height:38px"></div>
       </div>
       <div class="stats" id="profStats"></div>
     </div>
@@ -662,8 +664,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="translations.js?v=8bc4e5a71693"></script>
-<script src="i18n.js?v=8bc4e5a71693"></script>
+<script src="translations.js?v=5742ba916b41"></script>
+<script src="i18n.js?v=5742ba916b41"></script>
 <script>
 /* ================= helpers ================= */
 const $ = s => document.querySelector(s);
@@ -3068,6 +3070,7 @@ function betaSolve(name, angle, relax = 1) {
       s += Math.pow(hs / B.span, 6);
       if (L.x > R.x + 4) s += 1.5; // crossed hands
       const lo = Math.min(L.y, R.y), hi = Math.max(L.y, R.y);
+      for (const f of [lf, rf]) if (f >= 0 && (f === lh || f === rh)) { if (holds[f].type !== 'jug') return false; s += 4; } // a hand-foot match: only on a jug
       for (const f of fs) {
         if (Math.max(dist(f, L), dist(f, R)) > reach * 1.02 || f.y > hi - 10) return false; // feet stay below the top hand
         if (f.y > lo - 8) s += 1 + (f.y - lo + 8) / 16; // a high step past the lower hand: that hand presses, a rockover
@@ -3122,7 +3125,12 @@ function betaSolve(name, angle, relax = 1) {
         const fs = [lf, rf].filter(f => f >= 0).map(f => holds[f]), fromFeet = fs.length ? Math.max(...fs.map(f => dist(f, holds[t]))) / reach : null;
         if (fs.length ? fromFeet > 1.15 * relax : md > B.arm * relax) continue;
         const dyn = stretch > 0.95 || !fs.length || fromFeet > 0.95, over = Math.max(0, (fromFeet ?? 1.1) - 0.95, stretch - 0.95);
-        tryMove(ns, 1 + pass + 0.3 * md / B.arm + (dyn ? 2.5 + 40 * over ** 2 + 0.3 * offH[hand] : offH[hand]) + reading(t, hand, st), { limb: hand ? 'RH' : 'LH', to: t, dyn });
+        const cost = 1 + pass + 0.3 * md / B.arm + (dyn ? 2.5 + 40 * over ** 2 + 0.3 * offH[hand] : offH[hand]) + reading(t, hand, st), move = { limb: hand ? 'RH' : 'LH', to: t, dyn };
+        if (stance(...ns) < Infinity) tryMove(ns, cost, move);
+        else if (dyn) for (const cut of [[2], [3], [2, 3]]) { // a dyno the feet cannot follow: they cut loose at the catch and swing
+          if (cut.some(k => ns[k] < 0)) continue;
+          const n2 = [...ns]; cut.forEach(k => { n2[k] = -1; }); tryMove(n2, cost + 1.5 * cut.length, Object.assign({ cut: true }, move));
+        }
       }
     }
     for (let t = 0; t < n; t++) {
@@ -3150,19 +3158,39 @@ function renderBeta() {
   el.innerHTML = (b.relaxed ? '<p class="muted">Only with very long throws for your size.</p>' : '') + `<ol class="beta"><li data-step="0">Start: ${s0[0] === s0[1] ? 'hands matched on the start hold' : 'hands on the start holds'} · ${ft === 2 ? 'both feet on' : ft === 1 ? 'one foot on' : 'feet off'}${handLoad(0)}</li>` + b.moves.map((m, i) => {
     const p = b.holds[m.to], prev = b.holds[b.states[i][{ LH: 0, RH: 1, LF: 2, RF: 3 }[m.limb]]];
     const cm = prev && p ? fmt(Math.hypot(p.x - prev.x, p.y - prev.y) * 2.54, 0) : null;
-    return `<li data-step="${i + 1}">${LIMB[m.limb]}: ${m.to < 0 ? 'cut loose' : `${TYPE[p.type] || 'Hold'}${p.r === 'f' ? ' · finish' : ''}${cm ? ` · ${cm} cm` : ''}${m.dyn ? ' · dynamic' : ''}`}${handLoad(i + 1)}</li>`;
+    return `<li data-step="${i + 1}">${LIMB[m.limb]}: ${m.to < 0 ? 'cut loose' : `${TYPE[p.type] || 'Hold'}${p.r === 'f' ? ' · finish' : ''}${cm ? ` · ${cm} cm` : ''}${m.dyn ? ' · dynamic' : ''}${m.cut ? ' · feet cut' : ''}`}${handLoad(i + 1)}</li>`;
   }).join('') + '</ol>';
 }
 // joint positions (board inches, d = distance off the board) for a moment of the beta
+// How a move unfolds over one step (e from 0 to 1), as climbers move:
+// a static move shifts the weight first (the body travels over the first 60 %) and then reaches (the limb from 30 %);
+// a dynamic move sinks (to 30 %), throws (the body and the hand fly together to 62 %, overshooting a little: the
+// deadpoint) and catches; if feet are off after the catch, the body swings and settles like a pendulum.
+const smooth = (a, b, x) => { const u = Math.max(0, Math.min(1, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
 function climberPose(t) {
   const b = kv.beta, B = b.body, th = kv.angle * Math.PI / 180, i = Math.max(0, Math.min(b.states.length - 1, Math.floor(t))), e = Math.max(0, Math.min(1, t - i));
   const s0 = b.states[i], s1 = b.states[Math.min(b.states.length - 1, i + 1)], at = j => j >= 0 ? b.holds[j] : null;
-  const end = (k, d) => { // a hand or foot, moving along an arc when its hold changes
+  const mv = i < b.moves.length ? b.moves[i] : null, dyn = !!(mv && mv.dyn), hand = !!(mv && mv.limb[1] === 'H');
+  const limbE = dyn ? smooth(0.3, 0.62, e) : hand ? smooth(0.3, 1, e) : smooth(0.15, 0.9, e), bodyE = dyn ? smooth(0.3, 0.62, e) : smooth(0, 0.6, e);
+  const end = (k, d, f) => { // a hand or foot, moving along an arc off the wall when its hold changes
     const a = at(s0[k]), c = at(s1[k]); if (!a && !c) return null;
-    const A = a || c, C = c || a, lift = a && c && s0[k] !== s1[k] ? Math.sin(Math.PI * e) * 6 : 0;
-    return { x: A.x + (C.x - A.x) * e, y: A.y + (C.y - A.y) * e, d: d + lift };
+    const A = a || c, C = c || a, lift = a && c && s0[k] !== s1[k] ? Math.sin(Math.PI * f) * (dyn ? 3 : 6) : 0;
+    return { x: A.x + (C.x - A.x) * f, y: A.y + (C.y - A.y) * f, d: d + lift };
   };
-  const LH = end(0, 1.5), RH = end(1, 1.5), f = bodyFrame(LH, RH, end(2, 1), end(3, 1), B, th);
+  const LH = end(0, 1.5, limbE), RH = end(1, 1.5, limbE), LF = end(2, 1, limbE), RF = end(3, 1, limbE);
+  const pos = (st, k, d) => st[k] >= 0 ? { x: b.holds[st[k]].x, y: b.holds[st[k]].y, d } : null;
+  const frame = st => bodyFrame(pos(st, 0, 1.5) || pos(st, 1, 1.5), pos(st, 1, 1.5) || pos(st, 0, 1.5), pos(st, 2, 1), pos(st, 3, 1), B, th);
+  const f0 = frame(s0), f1 = frame(s1), mix = (p, q, u) => ({ x: p.x + (q.x - p.x) * u, y: p.y + (q.y - p.y) * u, d: p.d + (q.d - p.d) * u });
+  const f = {}; for (const k of ['lS', 'rS', 'lP', 'rP', 'head']) f[k] = mix(f0[k], f1[k], bodyE);
+  if (dyn) { // sink, throw past the catch, settle; then swing if feet are off
+    const from = at(s0[mv.limb === 'LH' ? 0 : 1]), to = at(mv.to), L = Math.hypot(to.x - from.x, to.y - from.y) || 1, ux = (to.x - from.x) / L, uy = (to.y - from.y) / L;
+    const push = -4 * Math.sin(Math.PI / 2 * Math.min(1, e / 0.3)) * (1 - smooth(0.3, 0.5, e)) + 2.5 * Math.sin(Math.PI * smooth(0.4, 0.85, e));
+    const feetOff = [2, 3].filter(k => s1[k] < 0).length, sw = e > 0.62 ? feetOff * 4 * Math.exp(-4 * (e - 0.62)) * Math.sin(2 * Math.PI * 1.6 * (e - 0.62)) : 0;
+    for (const k of ['lS', 'rS', 'lP', 'rP', 'head']) { f[k].x += ux * push + sw * Math.sign(ux || 1) * (k[1] === 'P' ? 1 : 0.4); f[k].y += uy * push; }
+    f.swing = sw * Math.sign(ux || 1) * 1.6; // the legs trail the hips
+  }
+  const fb = bodyFrame(LH, RH, LF, RF, B, th); f.LF = LF || fb.LF; f.RF = RF || fb.RF;
+  const now = e < (dyn ? 0.62 : 0.5) ? s0 : s1; f.footOn = [now[2] >= 0, now[3] >= 0]; // feet cut at the catch of a dyno
   // two-bone IK: the elbow or knee sits where both segments fit, bent towards the hint [x, y, d]:
   // elbows out, down and away from the wall; knees forward into the wall, up and slightly out (not frog legs)
   const ik = (r, t2, a, c, [hx, hy, hd]) => {
@@ -4101,7 +4129,7 @@ function body3D() {
   return { h: b.H, span: b.S, ratio: { ua: b.rUA / t.rUA, fa: b.rFA / t.rFA, th: b.rTh / t.rTh, sh: b.rSh / t.rSh, chest: b.chest / t.chest, waist: b.waist / t.waist, hips: b.hips / t.hips } };
 }
 function look3D() {
-  const look = Object.assign({ skin: 1, hair: 'short', hairCol: '#5a3a22', beard: 'none', shirt: cssVar('--accent'), shorts: '#3b4252' }, DB.settings.look || {});
+  const look = Object.assign({ skin: 1, hair: 'short', hairCol: '#5a3a22', beard: 'none', top: 'tee', bottom: 'shorts', shirt: cssVar('--accent'), shorts: '#3b4252' }, DB.settings.look || {});
   return Object.assign(look, { skinHex: (SKINS[look.skin] || SKINS[1])[1] });
 }
 // the climber's picture for this moment of the beta, drawn with drawBoard's own camera (null until the 3D model is ready)
@@ -4109,8 +4137,8 @@ function boardClimber3D() {
   if (!C3D || !C3D.boardReady()) { climber3d().then(C => C && C.prepareBoard().then(drawBoard)); return null; }
   const v = kv.view, p = climberPose(kv.t), W = q => v.W(q.x, q.y, q.d), o = v.W(0, 0, 0), sub = (a, b) => a.map((x, i) => x - b[i]);
   const joints = Object.fromEntries(['lS', 'rS', 'lE', 'rE', 'LH', 'RH', 'lP', 'rP', 'lK', 'rK', 'LF', 'RF', 'head'].map(n => [n, W(p[n])]));
-  joints.up = sub(v.W(0, 1, 0), o); joints.out = sub(v.W(0, 0, 1), o); joints.o = o; joints.floorY = v.floorY;
-  const st = kv.beta.states[Math.min(kv.beta.states.length - 1, Math.round(Math.max(0, kv.t)))]; joints.footOn = [st[2] >= 0, st[3] >= 0];
+  joints.up = sub(v.W(0, 1, 0), o); joints.out = sub(v.W(0, 0, 1), o); joints.o = o; joints.floorY = v.floorY; joints.legSwing = sub(v.W(p.swing || 0, 0, 0), o);
+  joints.footOn = p.footOn;
   return C3D.drawOnBoard(v, joints, body3D(), look3D());
 }
 function drawCharacter(p) {
@@ -4471,7 +4499,7 @@ function init() {
 
 /* ================= update check ================= */
 // GitHub Pages and the browser may serve an old copy for a while. BUILD is set by tools/stamp_build.py before each commit.
-const BUILD = '8bc4e5a71693';
+const BUILD = '5742ba916b41';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
