@@ -53,6 +53,7 @@ main{max-width:1150px;margin:0 auto;padding:16px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
 .chips button{padding:5px 11px;border-radius:99px;font-size:13px}
 .chips button.active{background:var(--accent);border-color:var(--accent);color:#fff}
+.chips button.sug:not(.active){border-style:dashed;border-color:var(--accent)}
 .neutral{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 14px;margin-bottom:14px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}
 .tabs button{border-radius:99px}
 .tabs button.active{background:var(--ink);color:var(--bg);border-color:var(--ink)}
@@ -393,10 +394,21 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
         <div class="stats" id="hexStats"></div>
       </div>
     </div>
+    <div class="card section kilter-only" id="kViewerCard">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><h3 style="margin:0">Board viewer · 3D</h3>
+        <div class="btnrow" style="margin:0"><button class="small" id="kPrev" aria-label="Previous climb">◀</button><select id="kPick" class="notr" style="max-width:220px"></select><button class="small" id="kNext" aria-label="Next climb">▶</button></div></div>
+      <canvas id="kBoard" style="height:440px;touch-action:none;cursor:grab"></canvas>
+      <label>Board angle <b id="kAngLbl"></b><input id="kAng" type="range" min="0" max="70" step="5" value="40"></label>
+      <div class="note" id="kInfo"></div>
+      <div class="note">Drag to turn the board, scroll or pinch to zoom, double-click to reset.</div>
+      <label>Style: tag the 1 to 3 things the climb really demands</label>
+      <div class="chips" id="kVStyles"></div>
+      <div class="btnrow"><button id="kSaveStyles" class="primary">Save styles for this climb</button><button id="kAutoAll">Auto-tag all untagged climbs</button></div>
+    </div>
     <div class="card section kilter-only">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><h3 style="margin:0">Kilter climbs</h3>
-        <div class="btnrow" style="margin:0"><button class="small" id="btnImportKilter">Import Kilter CSV (BoardLib)</button><input type="file" id="fileKilter" accept=".csv,text/csv" class="hidden"></div></div>
-      <div class="note" style="margin-bottom:8px">Kilter has no official export. If you use the free BoardLib tool (<span style="font-family:monospace">boardlib logbook kilter --username=YOU --output=kilter.csv</span>) you can import that file here, then tag styles with <b>Edit</b>.</div>
+        <div class="btnrow" style="margin:0"><button class="small" id="btnImportKilter">Import Kilter files</button><input type="file" id="fileKilter" accept=".csv,.json,text/csv,application/json" multiple class="hidden"></div></div>
+      <div class="note" style="margin-bottom:8px">You can pick several files at once: the data export Aurora support emails you (JSON), a BoardLib CSV (<span style="font-family:monospace">boardlib logbook kilter --username=YOU --output=kilter.csv</span>) and your hold library (<span style="font-family:monospace">tools/kilter_library.py</span>, for the 3D viewer). Then tag styles with <b>Edit</b> or in the viewer.</div>
       <div class="tablewrap" id="kTable"></div>
     </div>
     <div class="grid section outdoor-only">
@@ -592,8 +604,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="translations.js?v=fb3da364c1a1"></script>
-<script src="i18n.js?v=fb3da364c1a1"></script>
+<script src="translations.js?v=a0fd1b817b7c"></script>
+<script src="i18n.js?v=a0fd1b817b7c"></script>
 <script>
 /* ================= helpers ================= */
 const $ = s => document.querySelector(s);
@@ -733,7 +745,7 @@ let storageOK = true;
 function load() {
   try {
     const d = readProfileData(PROFILES.active);
-    if (d) { Object.assign(DB.settings, d.settings || {}); DB.sessions = d.sessions || []; DB.injuries = d.injuries || []; DB.prog = d.prog || {}; DB.weights = d.weights || []; DB.climbs = d.climbs || []; DB.outdoor = d.outdoor || []; DB.missions = d.missions || []; DB.mstate = d.mstate || null; DB.game = d.game || {}; DB.weights.forEach((w, i) => { if (!w.id) w.id = 'w' + Date.parse(w.date) .toString(36) + i; }); }
+    if (d) { Object.assign(DB.settings, d.settings || {}); DB.sessions = d.sessions || []; DB.injuries = d.injuries || []; DB.prog = d.prog || {}; DB.weights = d.weights || []; DB.climbs = d.climbs || []; DB.outdoor = d.outdoor || []; DB.missions = d.missions || []; DB.mstate = d.mstate || null; DB.game = d.game || {}; DB.kilterLib = d.kilterLib || null; DB.weights.forEach((w, i) => { if (!w.id) w.id = 'w' + Date.parse(w.date) .toString(36) + i; }); }
   } catch (e) { storageOK = false; }
 }
 function save() {
@@ -2019,6 +2031,7 @@ function mergeSettings(T, d) { // fill what the target is missing; keep the back
   if (inc.planAnchor) cur.planAnchor = inc.planAnchor; else delete cur.planAnchor; // recomputed from the earliest result
   const m = T.mstate, im = d.mstate;
   if (im && (!m || (im.rung || 0) > (m.rung || 0) || (!(m.rung || 0) && !Object.keys(m.ex || {}).length))) T.mstate = im;
+  if (d.kilterLib && !Object.keys((T.kilterLib || {}).climbs || {}).length) T.kilterLib = d.kilterLib; // Kilter hold library for the 3D viewer
 }
 function importAll(d) {
   let n = 0, cur = null;
@@ -2462,12 +2475,16 @@ function refreshSkills() {
   const RES = { flash: 'Flash', send: 'Send', project: 'Not yet' };
   $('#kTable').innerHTML = rows.length ? '<table><thead><tr><th>Date</th><th>Climb</th><th>Grade</th><th>Angle</th><th>Result</th><th>Styles</th><th></th></tr></thead><tbody>' +
     rows.slice(0, 300).map(c => `<tr><td>${new Date(c.date + 'T12:00:00').toLocaleDateString('en-US')}</td><td>${esc(c.name || '—')}</td><td><b>${gLabel(c.grade)}</b></td><td>${c.angle != null ? c.angle + '°' : ''}</td><td>${RES[c.result] || ''}${c.tries > 1 ? ' · ' + c.tries + ' tries' : ''}</td>
-      <td>${(c.styles || []).map(k => (STYLES.find(s => s[0] === k) || [, k])[1]).join(', ') || '<span class="muted">untagged</span>'}</td>
-      <td style="white-space:nowrap"><button class="small" data-kedit="${c.id}">Edit</button> <button class="small" data-kdel="${c.id}">Delete</button></td></tr>`).join('') + '</tbody></table>'
+      <td>${(c.styles || []).map(k => (STYLES.find(s => s[0] === k) || [, k])[1]).join(', ') || '<span class="muted">untagged</span>'}${c.autoStyles ? ' <span class="muted">(auto)</span>' : ''}</td>
+      <td style="white-space:nowrap">${c.name && kLib().climbs[c.name] ? `<button class="small" data-kview="${c.id}">3D</button> ` : ''}<button class="small" data-kedit="${c.id}">Edit</button> <button class="small" data-kdel="${c.id}">Delete</button></td></tr>`).join('') + '</tbody></table>'
     : '<p class="muted">No climbs logged yet.</p>';
+  refreshBoard();
 }
-function renderStyleChips() {
-  $('#kStyles').innerHTML = STYLES.map(([k, l]) => `<button data-style="${k}" class="${kSel.has(k) ? 'active' : ''}">${l}</button>`).join('');
+function renderStyleChips(el = '#kStyles', sel = kSel, sug = []) {
+  $(el).innerHTML = STYLES.map(([k, l]) => `<button data-style="${k}" class="${sel.has(k) ? 'active' : ''}${sug.includes(k) ? ' sug' : ''}">${l}</button>`).join('');
+}
+function toggleStyle(sel, k) {
+  if (sel.has(k)) sel.delete(k); else { if (sel.size >= 3) { toast('Pick up to 3 styles'); return; } sel.add(k); }
 }
 function resetClimbForm() {
   kEditId = null; kSel = new Set(); renderStyleChips();
@@ -2487,31 +2504,203 @@ function parseCSV(text) {
   if (f || row.length) { row.push(f); rows.push(row); }
   return rows.filter(r => r.some(x => x.trim()));
 }
-function importKilter(file) {
-  const rd = new FileReader();
-  rd.onload = () => {
-    try {
-      const rows = parseCSV(String(rd.result)); if (rows.length < 2) throw new Error('empty file');
-      const hd = rows[0].map(x => x.trim().toLowerCase()), col = (...n) => { for (const x of n) { const i = hd.indexOf(x); if (i >= 0) return i; } return -1; };
-      const cA = col('angle'), cN = col('climb_name', 'name'), cD = col('date'), cG1 = col('displayed_grade'), cG2 = col('logged_grade', 'grade'), cT = col('tries'), cAs = col('is_ascent'), cB = col('board');
-      if (cD < 0 || (cG1 < 0 && cG2 < 0)) throw new Error('needs at least date and grade columns');
-      const seen = new Set((DB.climbs || []).map(c => c.date + '|' + (c.name || '').toLowerCase() + '|' + c.angle));
-      let added = 0, skipped = 0;
-      rows.slice(1).forEach(r => {
-        if (cB >= 0 && r[cB] && !/kilter/i.test(r[cB])) { skipped++; return; }
-        const g = parseGrade(cG1 >= 0 && r[cG1] ? r[cG1] : r[cG2]); const date = (r[cD] || '').slice(0, 10);
-        if (g == null || !/^\d{4}-\d{2}-\d{2}$/.test(date)) { skipped++; return; }
-        const angle = cA >= 0 ? +r[cA] : null, name = cN >= 0 ? r[cN].trim() : '', tries = cT >= 0 ? +r[cT] || 1 : 1;
-        const key = date + '|' + name.toLowerCase() + '|' + angle; if (seen.has(key)) { skipped++; return; }
-        seen.add(key);
-        const ascent = cAs < 0 || !/^false$/i.test((r[cAs] || '').trim());
-        DB.climbs.push({ id: 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), date, name, grade: g, angle, result: !ascent ? 'project' : tries === 1 ? 'flash' : 'send', tries, styles: [], board: 'kilter' });
-        added++;
-      });
-      save(); refreshSkills(); toast(`Imported ${added} climb${added === 1 ? '' : 's'}${skipped ? ` (${skipped} skipped)` : ''}. Tag their styles with Edit.`, 5000);
-    } catch (e) { toast('Import failed: ' + e.message, 5000); }
+// Kilter import: each reader turns one file into climb records, addClimbs merges them into the log.
+// Files: a BoardLib CSV, the Aurora data export (JSON) and the hold library made by tools/kilter_library.py.
+const newClimbId = () => 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const kLib = () => DB.kilterLib || { holes: [], climbs: {} };
+function kilterFromCSV(text) {
+  const rows = parseCSV(text); if (rows.length < 2) throw new Error('empty file');
+  const hd = rows[0].map(x => x.trim().toLowerCase()), col = (...n) => { for (const x of n) { const i = hd.indexOf(x); if (i >= 0) return i; } return -1; };
+  const cA = col('angle'), cN = col('climb_name', 'name'), cD = col('date'), cG1 = col('displayed_grade'), cG2 = col('logged_grade', 'grade'), cT = col('tries'), cAs = col('is_ascent'), cB = col('board');
+  if (cD < 0 || (cG1 < 0 && cG2 < 0)) throw new Error('needs at least date and grade columns');
+  const climbs = []; let skipped = 0;
+  rows.slice(1).forEach(r => {
+    if (cB >= 0 && r[cB] && !/kilter/i.test(r[cB])) { skipped++; return; }
+    const g = parseGrade(cG1 >= 0 && r[cG1] ? r[cG1] : r[cG2]); const date = (r[cD] || '').slice(0, 10);
+    if (g == null || !/^\d{4}-\d{2}-\d{2}$/.test(date)) { skipped++; return; }
+    const tries = cT >= 0 ? +r[cT] || 1 : 1, ascent = cAs < 0 || !/^false$/i.test((r[cAs] || '').trim());
+    climbs.push({ date, name: cN >= 0 ? r[cN].trim() : '', grade: g, angle: cA >= 0 ? +r[cA] : null, result: !ascent ? 'project' : tries === 1 ? 'flash' : 'send', tries });
+  });
+  return { climbs, skipped };
+}
+function kilterFromAurora(d) {
+  // Aurora keeps one row per send (its count is always 1) and the failed sessions apart, in attempts,
+  // so tries = 1 + the attempts on the same climb and angle since the previous send of it
+  const key = x => x.climb + '|' + x.angle, at = x => String(x.climbed_at || ''), byTime = (a, b) => at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0;
+  const atts = (d.attempts || []).filter(a => a.climb).sort(byTime), sends = (d.ascents || []).filter(a => a.climb).sort(byTime);
+  const last = {}, climbs = []; let skipped = 0;
+  sends.forEach(s => {
+    const k = key(s), g = parseGrade(s.grade), date = at(s).slice(0, 10);
+    if (g == null || !/^\d{4}-\d{2}-\d{2}$/.test(date)) { skipped++; return; }
+    const before = atts.filter(a => key(a) === k && at(a) <= at(s) && (last[k] == null || at(a) > last[k])).reduce((n, a) => n + (+a.count || 1), 0);
+    const first = last[k] == null; last[k] = at(s);
+    climbs.push({ date, name: s.climb, grade: g, angle: +s.angle, result: first && !before ? 'flash' : 'send', tries: 1 + before });
+  });
+  // tried but never sent: one "not yet" row per climb and angle; attempts carry no grade, so it comes from the hold library
+  const sent = new Set(sends.map(key)), proj = {};
+  atts.filter(a => !sent.has(key(a))).forEach(a => { const p = proj[key(a)] || (proj[key(a)] = { n: 0 }); p.n += +a.count || 1; p.a = a; });
+  Object.values(proj).forEach(({ a, n }) => {
+    const lib = kLib().climbs[a.climb], g = lib ? parseGrade((lib.g || {})[a.angle]) : null;
+    if (g == null) { skipped++; return; }
+    climbs.push({ date: at(a).slice(0, 10), name: a.climb, grade: g, angle: +a.angle, result: 'project', tries: n });
+  });
+  return { climbs, skipped };
+}
+function addClimbs({ climbs, skipped }) {
+  const keyOf = c => c.date + '|' + (c.name || '').toLowerCase() + '|' + c.angle;
+  const have = new Set(DB.climbs.map(keyOf)), fresh = {};
+  let added = 0;
+  climbs.forEach(c => {
+    const k = keyOf(c);
+    if (fresh[k]) { fresh[k].tries += c.tries; return; } // the same climb twice in one day becomes one row
+    if (have.has(k)) { skipped++; return; } // already imported
+    fresh[k] = Object.assign({ id: newClimbId() }, c, { styles: [], board: 'kilter' }); DB.climbs.push(fresh[k]); added++;
+  });
+  return { added, skipped };
+}
+async function importKilter(files) {
+  try {
+    const parsed = await Promise.all([...files].map(async f => { const t = await f.text(); return t.trim()[0] === '{' ? { json: JSON.parse(t) } : { csv: t }; }));
+    const isLib = p => p.json && p.json.kind === 'fingerlab-kilter-library';
+    parsed.sort((a, b) => isLib(b) - isLib(a)); // the hold library first: the logbook takes project grades from it
+    let added = 0, skipped = 0, lib = 0;
+    parsed.forEach(p => {
+      if (isLib(p)) { DB.kilterLib = { layout: p.json.layout, holes: p.json.holes || [], climbs: p.json.climbs || {} }; lib = Object.keys(DB.kilterLib.climbs).length; return; }
+      if (p.json && !p.json.ascents) throw new Error('not a Kilter file');
+      const r = addClimbs(p.csv != null ? kilterFromCSV(p.csv) : kilterFromAurora(p.json));
+      added += r.added; skipped += r.skipped;
+    });
+    save(); refreshSkills();
+    toast((lib ? `Hold library: ${lib} climbs for the 3D viewer. ` : '') + (lib && parsed.length === 1 ? '' : `Imported ${added} climb${added === 1 ? '' : 's'}.${skipped ? ` ${skipped} skipped (already logged, or not readable).` : ''} Tag their styles with Edit.`), 6000);
+  } catch (e) { toast('Import failed: ' + e.message, 5000); }
+}
+
+/* ---- 3D board viewer: the board tilted to the climb's angle, lit holds from the hold library ---- */
+const ROLE = { s: ['#00c853', 'Start'], h: ['#00b8d4', 'Hand'], f: ['#d500f9', 'Finish'], p: ['#ff9100', 'Foot'] };
+const kv = { list: [], i: 0, yaw: -0.45, pitch: 0.15, zoom: 1, angle: 40, sel: new Set(), sug: [] };
+// styles a climb probably demands, guessed from where its holds are, the angle and the name; Kilter does not store hold types
+function suggestStyles(name, angle) {
+  const c = kLib().climbs[name]; if (!c) return [];
+  const hands = c.h.filter(p => p[2] !== 'p').sort((a, b) => a[1] - b[1]), feet = c.h.filter(p => p[2] === 'p');
+  const gaps = hands.slice(1).map((p, i) => Math.hypot(p[0] - hands[i][0], p[1] - hands[i][1]));
+  const maxGap = gaps.length ? Math.max(...gaps) : 0, avgGap = gaps.length ? mean(gaps) : 0;
+  const spread = hands.length ? Math.max(...hands.map(p => p[0])) - Math.min(...hands.map(p => p[0])) : 0;
+  const n = name.toLowerCase(), sc = {}, add = (k, v) => sc[k] = (sc[k] || 0) + v;
+  if (/crimp|edge|razor|micro|regleta/.test(n)) add('crimps', 3);
+  if (/slop|grease|friction|palm/.test(n)) add('slopers', 3);
+  if (/pinch|squeeze|pinza/.test(n)) add('pinches', 3);
+  if (/dyno|jump|swing|swoop|deadpoint|launch|campus|power|flying|pogo|bounce|catch|pop/.test(n)) add('power', 3);
+  if (/pump|endur|circuit|marathon|lap/.test(n)) add('endurance', 3);
+  if (/tension|compress|core/.test(n)) add('tension', 3);
+  // thresholds in board units, set from the spread of real Kilter climbs: only the clear cases get a suggestion
+  if (maxGap >= 50 || avgGap >= 34) add('power', 2); else if (maxGap >= 44 && angle >= 40) add('power', 1);
+  if (hands.length >= 11) add('endurance', 2); else if (hands.length >= 9 && angle >= 40) add('endurance', 1);
+  if (angle >= 45 && feet.length <= 2 || angle >= 40 && spread >= 90) add('tension', 2); else if (angle >= 45) add('tension', 1);
+  if (angle <= 30 && hands.length >= 7 && avgGap < 24) add('crimps', 2);
+  return Object.entries(sc).filter(([, v]) => v >= 2).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => k);
+}
+function refreshBoard() {
+  const lib = kLib().climbs, cur = kv.list[kv.i] && kv.list[kv.i].name, by = {};
+  [...(DB.climbs || [])].sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0).forEach(c => { if (c.name && lib[c.name] && !by[c.name]) by[c.name] = { name: c.name, angle: c.angle }; });
+  kv.list = Object.values(by);
+  const at = kv.list.findIndex(x => x.name === cur);
+  showClimb(at >= 0 ? at : 0, at >= 0 ? kv.angle : undefined);
+}
+function showClimb(i, angle) {
+  kv.i = Math.max(0, Math.min(kv.list.length - 1, i));
+  const it = kv.list[kv.i];
+  $('#kPick').innerHTML = kv.list.map((x, j) => `<option value="${j}">${esc(x.name)}</option>`).join('');
+  $('#kPick').value = kv.i;
+  kv.angle = angle != null ? angle : it && it.angle != null ? it.angle : 40;
+  $('#kAng').value = kv.angle;
+  const rows = it ? DB.climbs.filter(c => c.name === it.name) : [];
+  kv.sel = new Set((rows.find(c => (c.styles || []).length) || { styles: [] }).styles);
+  kv.sug = it ? suggestStyles(it.name, kv.angle) : [];
+  renderStyleChips('#kVStyles', kv.sel, kv.sug);
+  drawBoard();
+}
+function boardInfo(it) {
+  const c = kLib().climbs[it.name], gi = parseGrade((c.g || {})[kv.angle]), RES = { flash: 'Flash', send: 'Send', project: 'Not yet' };
+  const log = DB.climbs.filter(x => x.name === it.name).sort((a, b) => a.date < b.date ? -1 : 1).map(x =>
+    `${new Date(x.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}: ${RES[x.result]} at ${x.angle}°${x.tries > 1 ? ' · ' + x.tries + ' tries' : ''}`);
+  return `<b class="notr">${esc(it.name)}</b> · <span>${gi != null ? gLabel(gi) + ' at ' + kv.angle + '°' : 'no grade at ' + kv.angle + '°'}</span>${c.by === 'you' ? ' · <span>Your own climb</span>' : c.by ? ' · <span class="notr">' + esc(c.by) + '</span>' : ''}<br>` +
+    `Your log:<br>${log.join('<br>')}<br>Dashed styles = suggested from where the holds are, the angle and the name (Kilter does not record hold types). Tap to change, then save.`;
+}
+function drawBoard() {
+  const cv = $('#kBoard'), { ctx, w, h } = setupCanvas(cv), it = kv.list[kv.i], lib = kLib();
+  $('#kAngLbl').textContent = kv.angle + '°';
+  const muted = cssVar('--muted'), grid = cssVar('--chart-grid'), ink = cssVar('--ink');
+  if (!it) {
+    ctx.fillStyle = muted; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '14px system-ui, sans-serif';
+    ctx.fillText(lib.holes.length ? 'None of your logged climbs is in your hold library' : 'Import your Kilter hold library to see your climbs in 3D', w / 2, h / 2);
+    $('#kInfo').innerHTML = ''; return;
+  }
+  $('#kInfo').innerHTML = boardInfo(it);
+  const holes = lib.holes.length ? lib.holes : lib.climbs[it.name].h, xs = holes.map(p => p[0]), ys = holes.map(p => p[1]);
+  const x0 = Math.min(...xs) - 8, x1 = Math.max(...xs) + 8, y0 = Math.min(...ys) - 8, H = Math.max(...ys) + 8 - y0;
+  const th = kv.angle * Math.PI / 180, cy = Math.cos(kv.yaw), sy = Math.sin(kv.yaw), cp = Math.cos(kv.pitch), sp = Math.sin(kv.pitch);
+  // board point (inches, y up the board) -> world (x right, y up, z out towards the climber; the top leans out as the angle grows)
+  const world = (x, v, t = th) => [x - (x0 + x1) / 2, v * Math.cos(t) - H * Math.cos(th) / 2, v * Math.sin(t) - H * Math.sin(th) / 2];
+  const D = H * 3, k = kv.zoom * Math.min(w, h) / (H * (w < 520 ? 1.45 : 1.2));
+  const proj = ([X, Y, Z]) => {
+    const x = X * cy + Z * sy, z = -X * sy + Z * cy, y = Y * cp - z * sp, zz = Y * sp + z * cp, f = D / (D - zz);
+    return [w / 2 + x * k * f, h / 2 - y * k * f, zz, f];
   };
-  rd.readAsText(file);
+  const poly = (pts, fill, stroke, dash) => {
+    ctx.beginPath(); pts.map(proj).forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath();
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.setLineDash(dash || []); ctx.strokeStyle = stroke; ctx.lineWidth = 1.2; ctx.stroke(); ctx.setLineDash([]); }
+  };
+  const fy = -H * Math.cos(th) / 2, fz = -H * Math.sin(th) / 2, W2 = (x1 - x0) / 2;
+  poly([[-W2 - 20, fy, fz - 10], [W2 + 20, fy, fz - 10], [W2 + 20, fy, fz + H * 0.9], [-W2 - 20, fy, fz + H * 0.9]], 'rgba(128,128,140,.10)', grid); // floor mat
+  poly([world(x0, 0, 0), world(x1, 0, 0), world(x1, H, 0), world(x0, H, 0)], null, muted, [5, 5]); // where a vertical wall would be
+  poly([world(x0, 0), world(x1, 0), world(x1, H), world(x0, H)], 'rgba(120,120,135,.22)', ink);
+  holes.forEach(([x, y, set]) => {
+    const [px, py, , f] = proj(world(x, y - y0)); ctx.fillStyle = muted; ctx.globalAlpha = .55;
+    ctx.beginPath(); ctx.arc(px, py, Math.max(1, (set === 20 ? 0.8 : 1.2) * k * f), 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+  });
+  lib.climbs[it.name].h.map(([x, y, r]) => [proj(world(x, y - y0)), r]).sort((a, b) => a[0][2] - b[0][2]).forEach(([[px, py, , f], r]) => {
+    const col = (ROLE[r] || ROLE.h)[0], rad = Math.max(4, 4.2 * k * f);
+    ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.globalAlpha = .25; ctx.fillStyle = col; ctx.fill(); ctx.globalAlpha = 1;
+    ctx.lineWidth = 3; ctx.strokeStyle = col; ctx.stroke();
+  });
+  // angle mark at the bottom edge
+  const [bx, by] = proj(world(x1, 0)), [tx, ty] = proj(world(x1, H * 0.25)), [vx, vy] = proj(world(x1, H * 0.25, 0));
+  ctx.strokeStyle = ink; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(vx, vy); ctx.lineTo(bx, by); ctx.lineTo(tx, ty); ctx.stroke();
+  ctx.fillStyle = ink; ctx.font = '600 13px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(kv.angle + '°', Math.max(tx, vx) + 6, (ty + vy) / 2);
+  ctx.font = '12px system-ui, sans-serif'; let lx = 8;
+  Object.values(ROLE).forEach(([col, label]) => { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(lx + 5, h - 12, 5, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = muted; ctx.fillText(label, lx + 14, h - 12); lx += 24 + ctx.measureText(label).width; });
+  ctx.textAlign = 'right'; ctx.fillText(`${kv.i + 1} / ${kv.list.length}`, w - 8, h - 12);
+}
+function initBoard() {
+  const cv = $('#kBoard'), pts = new Map(); let pinch = 0;
+  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); });
+  cv.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return;
+    const [ox, oy] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) kv.zoom = Math.max(.5, Math.min(4, kv.zoom * d / pinch)); pinch = d; }
+    else { kv.yaw += (e.clientX - ox) * 0.01; kv.pitch = Math.max(-1.3, Math.min(1.3, kv.pitch + (e.clientY - oy) * 0.01)); }
+    drawBoard();
+  });
+  const up = e => { pts.delete(e.pointerId); pinch = 0; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', e => { e.preventDefault(); kv.zoom = Math.max(.5, Math.min(4, kv.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1))); drawBoard(); }, { passive: false });
+  cv.addEventListener('dblclick', () => { kv.yaw = -0.45; kv.pitch = 0.15; kv.zoom = 1; drawBoard(); });
+  $('#kPrev').onclick = () => showClimb(kv.i - 1);
+  $('#kNext').onclick = () => showClimb(kv.i + 1);
+  $('#kPick').onchange = () => showClimb(+$('#kPick').value);
+  $('#kAng').oninput = () => { kv.angle = +$('#kAng').value; kv.sug = suggestStyles(kv.list[kv.i] ? kv.list[kv.i].name : '', kv.angle); renderStyleChips('#kVStyles', kv.sel, kv.sug); drawBoard(); };
+  $('#kVStyles').addEventListener('click', e => { const b = e.target.closest('[data-style]'); if (!b) return; toggleStyle(kv.sel, b.dataset.style); renderStyleChips('#kVStyles', kv.sel, kv.sug); });
+  $('#kSaveStyles').onclick = () => {
+    const it = kv.list[kv.i]; if (!it) return;
+    DB.climbs.filter(c => c.name === it.name).forEach(c => { c.styles = [...kv.sel]; delete c.autoStyles; });
+    save(); refreshSkills(); toast('Styles saved for every log of this climb');
+  };
+  $('#kAutoAll').onclick = () => {
+    let n = 0;
+    DB.climbs.filter(c => !(c.styles || []).length && c.name && kLib().climbs[c.name]).forEach(c => { const s = suggestStyles(c.name, c.angle); if (s.length) { c.styles = s; c.autoStyles = true; n++; } });
+    save(); refreshSkills(); toast(`Auto-tagged ${n} climbs. Check them in the 3D viewer.`, 5000);
+  };
 }
 function initSkills() {
   DB.climbs = DB.climbs || [];
@@ -2523,22 +2712,21 @@ function initSkills() {
   renderStyleChips();
   $('#kStyles').addEventListener('click', e => {
     const b = e.target.closest('[data-style]'); if (!b) return;
-    const k = b.dataset.style;
-    if (kSel.has(k)) kSel.delete(k); else { if (kSel.size >= 3) { toast('Pick up to 3 styles'); return; } kSel.add(k); }
-    renderStyleChips();
+    toggleStyle(kSel, b.dataset.style); renderStyleChips();
   });
   $('#btnSaveClimb').onclick = () => {
     const c = { date: $('#kDate').value || todayStr(), name: $('#kName').value.trim(), grade: +$('#kGrade').value, angle: +$('#kAngle').value,
       result: $('#kResult').value, tries: Math.max(1, +$('#kTries').value || 1), styles: [...kSel], board: 'kilter' };
     if (c.result === 'flash') c.tries = 1;
-    if (kEditId) { const o = DB.climbs.find(x => x.id === kEditId); if (o) Object.assign(o, c); }
-    else DB.climbs.push(Object.assign({ id: 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) }, c));
+    if (kEditId) { const o = DB.climbs.find(x => x.id === kEditId); if (o) { Object.assign(o, c); delete o.autoStyles; } }
+    else DB.climbs.push(Object.assign({ id: newClimbId() }, c));
     DB.settings.lastGrade = c.grade; DB.settings.lastAngle = c.angle;
     save(); toast(kEditId ? 'Climb updated' : 'Climb saved'); resetClimbForm(); refreshSkills();
   };
   $('#btnCancelEdit').onclick = resetClimbForm;
   $('#kTable').addEventListener('click', e => {
-    const ed = e.target.closest('[data-kedit]'), del = e.target.closest('[data-kdel]');
+    const ed = e.target.closest('[data-kedit]'), del = e.target.closest('[data-kdel]'), vw = e.target.closest('[data-kview]');
+    if (vw) { const c = DB.climbs.find(x => x.id === vw.dataset.kview), j = c ? kv.list.findIndex(x => x.name === c.name) : -1; if (j >= 0) { showClimb(j, c.angle); $('#kViewerCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); } }
     if (ed) {
       const c = DB.climbs.find(x => x.id === ed.dataset.kedit); if (!c) return;
       kEditId = c.id; kSel = new Set(c.styles || []); renderStyleChips();
@@ -2550,7 +2738,8 @@ function initSkills() {
     if (del) confirmTap(del, 'Sure?', () => { DB.climbs = DB.climbs.filter(x => x.id !== del.dataset.kdel); save(); refreshSkills(); toast('Deleted 1'); });
   });
   $('#btnImportKilter').onclick = () => $('#fileKilter').click();
-  $('#fileKilter').onchange = e => { if (e.target.files[0]) importKilter(e.target.files[0]); e.target.value = ''; };
+  $('#fileKilter').onchange = e => { if (e.target.files.length) importKilter([...e.target.files]); e.target.value = ''; };
+  initBoard();
 }
 
 /* ================= outdoor climbing log ================= */
@@ -3023,6 +3212,9 @@ function hiddenFacts(ev) {
     bythebook: DB.sessions.some(m => m.type === 'max' && DB.sessions.some(w => w.type === 'warmup' && !w.stopped && dayOf(w.date) === dayOf(m.date) && w.date < m.date))
   };
 }
+// all-round grade ladder: one badge per full grade from 6a to the top of GRADES, so it never runs out
+const GRADE_BADGES = GRADES.map((gr, i) => [gr, i]).filter(([gr, i]) => i >= GRADES.indexOf('6a') && !gr.includes('+')).map(([gr, i], n) =>
+  ['grade-' + gr, ['🥉', '🥈', '🥇', '🏅', '👑', '💎', '🔥', '🚀', '🌟'][n] || '🌟', 'All-round ' + gr, 'Hexagon average (3+ styles) reaches ' + gr, g => g.grade != null && g.grade >= i]);
 const BADGES = [
   ['steady', '🐢', 'Steady pace', '3-week trend inside 0.5–1%/week', g => g.steady],
   ['half', '🎯', 'Halfway there', 'Half way from your first weight to your goal', g => g.half],
@@ -3033,8 +3225,7 @@ const BADGES = [
   ['flash', '⚡', 'Flash!', 'Flash a Kilter climb', g => g.flash],
   ['hex', '⬡', 'Well-rounded', 'Tagged sends on all 6 hexagon axes', g => g.hexAll],
   ['board-pb', '📈', 'New board level', 'Your 90-day level beats the 90 days before', g => g.boardPB],
-  ['grade-6a', '🥇', 'All-round 6a', 'Hexagon average (3+ styles) reaches 6a', g => g.grade != null && g.grade >= 6],
-  ['grade-7a', '👑', 'All-round 7a', 'Hexagon average (3+ styles) reaches 7a', g => g.grade != null && g.grade >= 12],
+  ...GRADE_BADGES,
   ['lv-10', '🎖️', 'Dedicated', 'Reach account level 10', g => g.L >= 10, g => [g.L, 10]],
   ['lv-25', '🏵️', 'Devoted', 'Reach account level 25', g => g.L >= 25, g => [g.L, 25]]
 ];
@@ -3508,7 +3699,7 @@ function init() {
 
 /* ================= update check ================= */
 // GitHub Pages and the browser may serve an old copy for a while. BUILD is set by tools/stamp_build.py before each commit.
-const BUILD = 'fb3da364c1a1';
+const BUILD = 'a0fd1b817b7c';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

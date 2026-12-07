@@ -182,6 +182,58 @@ def flow_forms(app):
     page.close()
 
 
+def flow_kilter_import(app):
+    """Synthetic Aurora export + hold library (never real data): import, 3D viewer, styles, badge ladder."""
+    print('flow: Kilter import, 3D viewer and grade badges')
+    tmp = ROOT / 'tests' / '.tmp'
+    tmp.mkdir(exist_ok=True)
+    lib = {'kind': 'fingerlab-kilter-library', 'layout': 'test', 'holes': [[x, y, 1] for x in range(0, 160, 8) for y in range(4, 160, 8)],
+           'climbs': {'Dyno Test': {'h': [[40, 12, 's'], [48, 12, 's'], [60, 70, 'h'], [80, 140, 'f'], [30, 4, 'p']], 'g': {'40': '7a', '30': '6c'}, 'by': 'setter'},
+                      'Project Test': {'h': [[40, 12, 's'], [60, 40, 'h'], [80, 80, 'f']], 'g': {'40': '7b'}, 'by': 'you'}}}
+    export = {'ascents': [{'climb': 'Dyno Test', 'angle': 40, 'count': 1, 'stars': 3, 'climbed_at': '2026-11-02 18:00:00', 'grade': '7a'},
+                          {'climb': 'Dyno Test', 'angle': 40, 'count': 1, 'stars': 3, 'climbed_at': '2026-11-20 18:00:00', 'grade': '7a'}],
+              'attempts': [{'climb': 'Dyno Test', 'angle': 40, 'count': 2, 'climbed_at': '2026-11-01 18:00:00'},
+                           {'climb': 'Project Test', 'angle': 40, 'count': 3, 'climbed_at': '2026-11-03 18:00:00'}]}
+    (tmp / 'lib.json').write_text(json.dumps(lib), encoding='utf-8')
+    (tmp / 'export.json').write_text(json.dumps(export), encoding='utf-8')
+    page = app.open(empty({'bw': 80}))
+    page.evaluate("() => switchView('skills')")
+    page.set_input_files('#fileKilter', [str(tmp / 'export.json'), str(tmp / 'lib.json')])
+    page.wait_for_timeout(800)
+    rows = page.evaluate("() => DB.climbs.map(c => c.name + '|' + c.result + '|' + c.tries).sort()")
+    check(rows == ['Dyno Test|send|1', 'Dyno Test|send|3', 'Project Test|project|3'], f'Aurora export: tries from attempts, repeat is a send, project graded from the library ({rows})')
+    check(page.evaluate("() => kv.list.length") == 2, '3D viewer lists the climbs with holds')
+    page.evaluate("() => document.querySelectorAll('.celebrate').forEach(e => e.remove())")
+    page.query_selector('#kBoard').scroll_into_view_if_needed()
+    box = page.query_selector('#kBoard').bounding_box()
+    yaw = page.evaluate('() => kv.yaw')
+    page.mouse.move(box['x'] + 200, box['y'] + 200); page.mouse.down(); page.mouse.move(box['x'] + 300, box['y'] + 220, steps=4); page.mouse.up()
+    check(page.evaluate('() => kv.yaw') != yaw, 'dragging turns the board')
+    page.click('#kNext')
+    check(page.evaluate('() => kv.i') == 1, 'next climb')
+    page.click('#kPrev')
+    page.evaluate("() => { $('#kAng').value = 30; $('#kAng').dispatchEvent(new Event('input')); }")
+    check('6c' in page.evaluate("() => $('#kInfo').innerText"), 'angle slider shows the grade at that angle')
+    check('power' in page.evaluate('() => kv.sug'), 'a long move and a dyno name suggest Power')
+    page.click('#kAutoAll')
+    check(page.evaluate("() => DB.climbs.filter(c => c.name === 'Dyno Test').every(c => c.autoStyles && c.styles.includes('power'))"), 'auto-tag marks the suggestion as auto')
+    page.evaluate("() => { kv.sel = new Set(['crimps']); $('#kSaveStyles').click(); }")
+    check(page.evaluate("() => DB.climbs.filter(c => c.name === 'Dyno Test').every(c => !c.autoStyles && c.styles.join() === 'crimps')"), 'saving styles applies to every log of the climb')
+    page.set_input_files('#fileKilter', [str(tmp / 'export.json')])
+    page.wait_for_timeout(600)
+    check(page.evaluate('() => DB.climbs.length') == 3, 'importing the same export again adds nothing')
+    page.goto('http://fingerlab.test/')
+    page.wait_for_timeout(900)
+    check(page.evaluate("() => Object.keys(kLib().climbs).length") == 2, 'hold library still there after reload')
+    ids = page.evaluate("() => GRADE_BADGES.map(b => b[0])")
+    check(ids[0] == 'grade-6a' and 'grade-7a' in ids and ids[-1] == 'grade-8c', f'all-round badges run from 6a to 8c ({ids})')
+    no_errors(page, 'Kilter import')
+    page.close()
+    for f in tmp.iterdir():
+        f.unlink()
+    tmp.rmdir()
+
+
 def flow_warmup_resume(app):
     print('flow: warm-up stop and continue')
     data = empty(dict(FAST, test='warmup', hand='L', wuMax={'L|Half crimp': 40}, params={'warmup': {'general': 0, 'mobility': 0, 'restTest': 0}}))
@@ -209,6 +261,7 @@ def main():
         flow_both_hands(app, injured=False, stop_after_first=True)
         flow_discard(app)
         flow_forms(app)
+        flow_kilter_import(app)
         flow_warmup_resume(app)
     print(f'\n{"ALL PASSED" if not failures else str(len(failures)) + " FAILED"}')
     sys.exit(1 if failures else 0)

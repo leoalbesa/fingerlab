@@ -1,0 +1,79 @@
+"""Build a personal Kilter hold library for FingerLab (stays on your computer, never in the repo).
+
+    python3 tools/kilter_library.py personal/export-<user>.json personal/kilter_splits.sqlite personal/kilter-library.json
+
+Inputs:  your Aurora data export (ascents, attempts, climbs you set) and a Kilter climb database
+         (BoardLib / Hugging Face SQLite with tables kilter_* , placements, holes).
+Output:  JSON that FingerLab imports next to the logbook (Kilter → Import): for every climb in your
+         logbook, its lit holds (x, y in board inches, role), the grade at each angle, quality and setter,
+         plus the board's hole grid for drawing. Only your own climbs, so the file stays small.
+"""
+import json
+import re
+import sqlite3
+import sys
+
+ROLE = {12: 's', 13: 'h', 14: 'f', 15: 'p'}            # start, hand, finish, foot (Kilter Original)
+ROLE_WORD = {'start': 's', 'middle': 'h', 'finish': 'f', 'foot': 'p'}
+GRADES = ['4a', '4b', '4c', '5a', '5b', '5c', '6a', '6a+', '6b', '6b+', '6c', '6c+', '7a', '7a+', '7b', '7b+', '7c', '7c+', '8a', '8a+', '8b', '8b+', '8c', '8c+']
+
+
+def gidx(g):
+    g = (g or '').split('/')[0].lower()
+    return GRADES.index(g) if g in GRADES else None
+
+
+def main(export_path, db_path, out_path):
+    exp = json.load(open(export_path, encoding='utf-8'))
+    db = sqlite3.connect(db_path)
+    hole = {pid: (x, y, s) for pid, x, y, s in db.execute(
+        'select p.id, h.x, h.y, p.set_id from placements p join holes h on h.id = p.hole_id where p.layout_id = 1')}
+    tables = [t for (t,) in db.execute("select name from sqlite_master where type = 'table' and name like 'kilter%'")]
+    by_name = {}
+    for t in tables:
+        for uuid, angle, name, grade, n, q, frames, setter in db.execute(
+                f'select uuid, angle, name, boulder_grade, ascensionist_count, quality_average, frames, setter_username from {t}'):
+            by_name.setdefault(name.strip().lower(), {}).setdefault(uuid, []).append((int(angle), grade, n or 0, q, frames, setter))
+
+    logged = {}  # name -> [(angle, grade)]
+    for a in exp.get('ascents', []):
+        logged.setdefault(a['climb'], []).append((a.get('angle'), a.get('grade')))
+    for a in exp.get('attempts', []):
+        logged.setdefault(a['climb'], []).append((a.get('angle'), None))
+
+    climbs, missing = {}, []
+    for name, uses in logged.items():
+        cands = by_name.get(name.strip().lower())
+        if not cands:
+            missing.append(name)
+            continue
+
+        def score(item):  # same angle and the logged grade first, then the most climbed
+            uuid, rows = item
+            s = 0
+            for ang, g in uses:
+                r = next((r for r in rows if r[0] == ang), None)
+                if r:
+                    s += 10
+                    if g and gidx(r[1]) is not None and gidx(g) is not None:
+                        s -= abs(gidx(r[1]) - gidx(g))
+            return (s, max(r[2] for r in rows))
+        uuid, rows = max(cands.items(), key=score)
+        frames = rows[0][4]
+        holds = [[hole[int(p)][0], hole[int(p)][1], ROLE.get(int(r), 'h')] for p, r in re.findall(r'p(\d+)r(\d+)', frames) if int(p) in hole]
+        climbs[name] = {'u': uuid, 'h': holds, 'g': {str(r[0]): r[1].split('/')[0] for r in sorted(rows)},
+                        'q': round(max((r[3] or 0) for r in rows), 2), 'by': rows[0][5]}
+
+    for c in exp.get('climbs', []):  # climbs you set yourself carry their own holds
+        climbs.setdefault(c['name'], {'h': [[h['x'], h['y'], ROLE_WORD.get(h['role'], 'h')] for h in c.get('holds', [])], 'g': {}, 'by': 'you'})
+        if c['name'] in missing:
+            missing.remove(c['name'])
+
+    board = sorted({(x, y, s) for x, y, s in hole.values()})
+    out = {'kind': 'fingerlab-kilter-library', 'layout': 'Kilter Board Original', 'holes': [list(h) for h in board], 'climbs': climbs}
+    json.dump(out, open(out_path, 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
+    print(f'{len(climbs)} climbs with holds, {len(missing)} not found: {missing}')
+
+
+if __name__ == '__main__':
+    main(*sys.argv[1:4])
