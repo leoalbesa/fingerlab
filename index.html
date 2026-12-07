@@ -54,6 +54,9 @@ main{max-width:1150px;margin:0 auto;padding:16px}
 .chips button{padding:5px 11px;border-radius:99px;font-size:13px}
 .chips button.active{background:var(--accent);border-color:var(--accent);color:#fff}
 .chips button.sug:not(.active){border-style:dashed;border-color:var(--accent)}
+ol.beta{margin:6px 0;padding-left:22px;font-size:14px;columns:2 280px}
+ol.beta li{cursor:pointer;padding:1px 4px;border-radius:6px}
+ol.beta li.on{background:color-mix(in srgb,var(--accent) 18%,transparent)}
 .neutral{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 14px;margin-bottom:14px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}
 .tabs button{border-radius:99px}
 .tabs button.active{background:var(--ink);color:var(--bg);border-color:var(--ink)}
@@ -397,10 +400,15 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
     <div class="card section kilter-only" id="kViewerCard">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><h3 style="margin:0">Board viewer · 3D</h3>
         <div class="btnrow" style="margin:0"><button class="small" id="kPrev" aria-label="Previous climb">◀</button><select id="kPick" class="notr" style="max-width:220px"></select><button class="small" id="kNext" aria-label="Next climb">▶</button></div></div>
-      <canvas id="kBoard" style="height:440px;touch-action:none;cursor:grab"></canvas>
+      <div class="chips" id="kCams"><button data-cam="front">Front</button><button data-cam="three">3/4</button><button data-cam="side">Side</button><button data-cam="top">Top</button><button data-cam="orbit">Orbit</button><button id="kRec">● Record video</button></div>
+      <canvas id="kBoard" style="height:480px;touch-action:none;cursor:grab"></canvas>
+      <div class="note" id="kHoldBox"></div>
       <label>Board angle <b id="kAngLbl"></b><input id="kAng" type="range" min="0" max="70" step="5" value="40"></label>
       <div class="note" id="kInfo"></div>
       <div class="note">Drag to turn the board, scroll or pinch to zoom, double-click to reset.</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:6px"><b>Beta for your body</b><button class="small" id="kPlay">▶ Play beta</button></div>
+      <div id="kBeta"></div>
+      <div class="note">The beta is worked out from your height and arm span (Settings), the hold positions and types, and the angle: the sequence that keeps you least stretched, on the best holds, with the fewest moves. It is a model, not the setter's beta.</div>
       <label>Style: tag the 1 to 3 things the climb really demands</label>
       <div class="chips" id="kVStyles"></div>
       <div class="btnrow"><button id="kSaveStyles" class="primary">Save styles for this climb</button><button id="kAutoAll">Auto-tag all untagged climbs</button></div>
@@ -491,6 +499,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
       <h3>You</h3>
       <div class="params" style="grid-template-columns:repeat(auto-fill,minmax(160px,1fr))">
         <div><label>Bodyweight (kg) – auto from Weight tab</label><input id="sBw" type="number" step="0.1" min="20"></div>
+        <div><label>Height (cm)</label><input id="sHeight" type="number" step="1" min="100" max="230"></div>
+        <div><label>Arm span (cm)</label><input id="sSpan" type="number" step="1" min="100" max="240"></div>
         <div><label>Countdown before tests (s)</label><input id="sPrep" type="number" min="2" max="30" step="1"></div>
         <div><label>Language</label><select id="sLang" class="notr"></select></div>
         <div><label>Beeps</label><select id="sSound"><option value="1">On</option><option value="0">Off</option></select></div>
@@ -604,8 +614,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="translations.js?v=a0fd1b817b7c"></script>
-<script src="i18n.js?v=a0fd1b817b7c"></script>
+<script src="translations.js?v=be41d48fd454"></script>
+<script src="i18n.js?v=be41d48fd454"></script>
 <script>
 /* ================= helpers ================= */
 const $ = s => document.querySelector(s);
@@ -2565,7 +2575,7 @@ async function importKilter(files) {
     parsed.sort((a, b) => isLib(b) - isLib(a)); // the hold library first: the logbook takes project grades from it
     let added = 0, skipped = 0, lib = 0;
     parsed.forEach(p => {
-      if (isLib(p)) { DB.kilterLib = { layout: p.json.layout, holes: p.json.holes || [], climbs: p.json.climbs || {} }; lib = Object.keys(DB.kilterLib.climbs).length; return; }
+      if (isLib(p)) { DB.kilterLib = { layout: p.json.layout, holes: p.json.holes || [], climbs: p.json.climbs || {}, types: p.json.types || null, typesCredit: p.json.typesCredit || null }; lib = Object.keys(DB.kilterLib.climbs).length; return; }
       if (p.json && !p.json.ascents) throw new Error('not a Kilter file');
       const r = addClimbs(p.csv != null ? kilterFromCSV(p.csv) : kilterFromAurora(p.json));
       added += r.added; skipped += r.skipped;
@@ -2575,10 +2585,20 @@ async function importKilter(files) {
   } catch (e) { toast('Import failed: ' + e.message, 5000); }
 }
 
-/* ---- 3D board viewer: the board tilted to the climb's angle, lit holds from the hold library ---- */
+/* ---- 3D board viewer: the board tilted to the climb's angle, every hold drawn as a generic shape, the climb's holds lit ---- */
+// Hold shapes are generic (made up from type, size and direction), not copies of the real holds.
 const ROLE = { s: ['#00c853', 'Start'], h: ['#00b8d4', 'Hand'], f: ['#d500f9', 'Finish'], p: ['#ff9100', 'Foot'] };
-const kv = { list: [], i: 0, yaw: -0.45, pitch: 0.15, zoom: 1, angle: 40, sel: new Set(), sug: [] };
-// styles a climb probably demands, guessed from where its holds are, the angle and the name; Kilter does not store hold types
+const HOLD_TYPES = [['jug', 'Jug'], ['edge', 'Crimp'], ['sloper', 'Sloper'], ['pinch', 'Pinch'], ['pocket', 'Pocket'], ['foot_chip', 'Foot chip'], ['volume', 'Volume']];
+const DIR_DEG = { up: 90, 'up-right': 45, right: 0, 'down-right': -45, down: -90, 'down-left': -135, left: 180, 'up-left': 135 };
+const CAMS = { front: [0, 0.05], side: [-1.45, 0.05], top: [0, 1.25], three: [-0.45, 0.15] };
+const kv = { list: [], i: 0, yaw: -0.45, pitch: 0.15, zoom: 1, angle: 40, sel: new Set(), sug: [], hold: null, hit: [], beta: null, t: 0, anim: 0 };
+// the hold on a hole: [x, y, set, placement] and its label [type, direction, width in, height in, foot only, confidence]
+const holeIx = { src: null, map: null }, holeIndex = () => { const L = kLib(); if (holeIx.src !== L.holes) { holeIx.src = L.holes; holeIx.map = new Map(L.holes.map(h => [h[0] + ',' + h[1], h])); } return holeIx.map; };
+function holdInfo(x, y) {
+  const h = holeIndex().get(x + ',' + y), pid = h && h[3], lab = (pid != null && (kLib().types || {})[pid]) || null, fix = pid != null && (DB.settings.holdFix || {})[pid];
+  return { pid, type: fix || (lab ? lab[0] : null), fixed: !!fix, dir: lab ? lab[1] : 'all_round', w: lab && lab[2], h: lab && lab[3], conf: lab ? lab[5] : null, set: h ? h[2] : null };
+}
+// styles a climb probably demands: hold types when the library has them, else the name; moves, angle and hold count either way
 function suggestStyles(name, angle) {
   const c = kLib().climbs[name]; if (!c) return [];
   const hands = c.h.filter(p => p[2] !== 'p').sort((a, b) => a[1] - b[1]), feet = c.h.filter(p => p[2] === 'p');
@@ -2586,6 +2606,12 @@ function suggestStyles(name, angle) {
   const maxGap = gaps.length ? Math.max(...gaps) : 0, avgGap = gaps.length ? mean(gaps) : 0;
   const spread = hands.length ? Math.max(...hands.map(p => p[0])) - Math.min(...hands.map(p => p[0])) : 0;
   const n = name.toLowerCase(), sc = {}, add = (k, v) => sc[k] = (sc[k] || 0) + v;
+  const types = hands.map(p => holdInfo(p[0], p[1]).type).filter(Boolean), share = t => types.length ? types.filter(x => x === t).length / types.length : 0;
+  if (types.length >= hands.length / 2) {
+    if (share('edge') >= 0.4) add('crimps', share('edge') >= 0.6 ? 3 : 2);
+    if (share('sloper') >= 0.25) add('slopers', 2);
+    if (share('pinch') >= 0.25) add('pinches', 2);
+  } else if (angle <= 30 && hands.length >= 7 && avgGap < 24) add('crimps', 2);
   if (/crimp|edge|razor|micro|regleta/.test(n)) add('crimps', 3);
   if (/slop|grease|friction|palm/.test(n)) add('slopers', 3);
   if (/pinch|squeeze|pinza/.test(n)) add('pinches', 3);
@@ -2596,7 +2622,6 @@ function suggestStyles(name, angle) {
   if (maxGap >= 50 || avgGap >= 34) add('power', 2); else if (maxGap >= 44 && angle >= 40) add('power', 1);
   if (hands.length >= 11) add('endurance', 2); else if (hands.length >= 9 && angle >= 40) add('endurance', 1);
   if (angle >= 45 && feet.length <= 2 || angle >= 40 && spread >= 90) add('tension', 2); else if (angle >= 45) add('tension', 1);
-  if (angle <= 30 && hands.length >= 7 && avgGap < 24) add('crimps', 2);
   return Object.entries(sc).filter(([, v]) => v >= 2).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => k);
 }
 function refreshBoard() {
@@ -2615,21 +2640,40 @@ function showClimb(i, angle) {
   $('#kAng').value = kv.angle;
   const rows = it ? DB.climbs.filter(c => c.name === it.name) : [];
   kv.sel = new Set((rows.find(c => (c.styles || []).length) || { styles: [] }).styles);
+  kv.hold = null;
+  climbChanged();
+}
+function climbChanged() { // the climb, the angle, the body or a hold type changed: suggestions and beta follow
+  const it = kv.list[kv.i];
+  stopBeta();
   kv.sug = it ? suggestStyles(it.name, kv.angle) : [];
   renderStyleChips('#kVStyles', kv.sel, kv.sug);
-  drawBoard();
+  kv.beta = it ? betaSolve(it.name, kv.angle) : null; kv.t = 0;
+  renderBeta(); renderHoldBox(); drawBoard();
 }
 function boardInfo(it) {
-  const c = kLib().climbs[it.name], gi = parseGrade((c.g || {})[kv.angle]), RES = { flash: 'Flash', send: 'Send', project: 'Not yet' };
+  const L = kLib(), c = L.climbs[it.name], gi = parseGrade((c.g || {})[kv.angle]), RES = { flash: 'Flash', send: 'Send', project: 'Not yet' };
   const log = DB.climbs.filter(x => x.name === it.name).sort((a, b) => a.date < b.date ? -1 : 1).map(x =>
     `${new Date(x.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}: ${RES[x.result]} at ${x.angle}°${x.tries > 1 ? ' · ' + x.tries + ' tries' : ''}`);
   return `<b class="notr">${esc(it.name)}</b> · <span>${gi != null ? gLabel(gi) + ' at ' + kv.angle + '°' : 'no grade at ' + kv.angle + '°'}</span>${c.by === 'you' ? ' · <span>Your own climb</span>' : c.by ? ' · <span class="notr">' + esc(c.by) + '</span>' : ''}<br>` +
-    `Your log:<br>${log.join('<br>')}<br>Dashed styles = suggested from where the holds are, the angle and the name (Kilter does not record hold types). Tap to change, then save.`;
+    `Your log:<br>${log.join('<br>')}<br>Dashed styles = suggested from the hold types, the moves, the angle and the name. Tap to change, then save.` +
+    (L.typesCredit ? `<br><span class="notr">${esc(L.typesCredit)}</span>` : '');
 }
+// a generic hold outline in its own frame (inches, the usable side towards +v), then turned to its direction
+function holdOutline(type, w, h) {
+  const ell = (a, b, n = 14) => Array.from({ length: n }, (_, i) => [a / 2 * Math.cos(i / n * 2 * Math.PI), b / 2 * Math.sin(i / n * 2 * Math.PI)]);
+  if (type === 'edge') { const a = w || 4, b = Math.max(1.4, (h || 3) * 0.6); return [[-a / 2, -b / 2], [a / 2, -b / 2], [a / 2 * 0.92, b / 2], [-a / 2 * 0.92, b / 2]]; }
+  if (type === 'pinch') return ell((w || 3) * 0.6, h || 4.5);
+  if (type === 'foot_chip') return ell(w || 1.6, h || 1.3, 8);
+  if (type === 'volume') return ell(w || 9, h || 9, 6);
+  return ell(w || (type === 'sloper' ? 5.5 : 4.5), h || (type === 'sloper' ? 4.5 : 3.5));
+}
+const HOLD_DEPTH = { jug: 2.6, edge: 1.1, sloper: 2.2, pinch: 2.6, pocket: 2, foot_chip: 0.8, volume: 4 };
 function drawBoard() {
   const cv = $('#kBoard'), { ctx, w, h } = setupCanvas(cv), it = kv.list[kv.i], lib = kLib();
   $('#kAngLbl').textContent = kv.angle + '°';
   const muted = cssVar('--muted'), grid = cssVar('--chart-grid'), ink = cssVar('--ink');
+  kv.hit = [];
   if (!it) {
     ctx.fillStyle = muted; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '14px system-ui, sans-serif';
     ctx.fillText(lib.holes.length ? 'None of your logged climbs is in your hold library' : 'Import your Kilter hold library to see your climbs in 3D', w / 2, h / 2);
@@ -2639,31 +2683,42 @@ function drawBoard() {
   const holes = lib.holes.length ? lib.holes : lib.climbs[it.name].h, xs = holes.map(p => p[0]), ys = holes.map(p => p[1]);
   const x0 = Math.min(...xs) - 8, x1 = Math.max(...xs) + 8, y0 = Math.min(...ys) - 8, H = Math.max(...ys) + 8 - y0;
   const th = kv.angle * Math.PI / 180, cy = Math.cos(kv.yaw), sy = Math.sin(kv.yaw), cp = Math.cos(kv.pitch), sp = Math.sin(kv.pitch);
-  // board point (inches, y up the board) -> world (x right, y up, z out towards the climber; the top leans out as the angle grows)
-  const world = (x, v, t = th) => [x - (x0 + x1) / 2, v * Math.cos(t) - H * Math.cos(th) / 2, v * Math.sin(t) - H * Math.sin(th) / 2];
+  // board point (inches; v up the board, d out of it) -> world (x right, y up, z out towards the climber; the top leans out as the angle grows)
+  const world = (x, v, t = th, d = 0) => [x - (x0 + x1) / 2, v * Math.cos(t) - d * Math.sin(t) - H * Math.cos(th) / 2, v * Math.sin(t) + d * Math.cos(t) - H * Math.sin(th) / 2];
   const D = H * 3, k = kv.zoom * Math.min(w, h) / (H * (w < 520 ? 1.45 : 1.2));
   const proj = ([X, Y, Z]) => {
     const x = X * cy + Z * sy, z = -X * sy + Z * cy, y = Y * cp - z * sp, zz = Y * sp + z * cp, f = D / (D - zz);
     return [w / 2 + x * k * f, h / 2 - y * k * f, zz, f];
   };
+  const P = (x, y, d = 0) => proj(world(x, y - y0, th, d)); // a point on (or off) the board, in board coordinates
+  const path = pts => { ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); };
   const poly = (pts, fill, stroke, dash) => {
-    ctx.beginPath(); pts.map(proj).forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath();
+    path(pts.map(proj));
     if (fill) { ctx.fillStyle = fill; ctx.fill(); }
     if (stroke) { ctx.setLineDash(dash || []); ctx.strokeStyle = stroke; ctx.lineWidth = 1.2; ctx.stroke(); ctx.setLineDash([]); }
   };
   const fy = -H * Math.cos(th) / 2, fz = -H * Math.sin(th) / 2, W2 = (x1 - x0) / 2;
   poly([[-W2 - 20, fy, fz - 10], [W2 + 20, fy, fz - 10], [W2 + 20, fy, fz + H * 0.9], [-W2 - 20, fy, fz + H * 0.9]], 'rgba(128,128,140,.10)', grid); // floor mat
   poly([world(x0, 0, 0), world(x1, 0, 0), world(x1, H, 0), world(x0, H, 0)], null, muted, [5, 5]); // where a vertical wall would be
-  poly([world(x0, 0), world(x1, 0), world(x1, H), world(x0, H)], 'rgba(120,120,135,.22)', ink);
-  holes.forEach(([x, y, set]) => {
-    const [px, py, , f] = proj(world(x, y - y0)); ctx.fillStyle = muted; ctx.globalAlpha = .55;
-    ctx.beginPath(); ctx.arc(px, py, Math.max(1, (set === 20 ? 0.8 : 1.2) * k * f), 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+  poly([world(x0, 0), world(x1, 0), world(x1, H), world(x0, H)], '#e6d8bd', '#8a7a5c'); // plywood
+  // holds: every hole carries one; the climb's holds are lit, the rest stay dim
+  const lit = new Map(lib.climbs[it.name].h.map(([x, y, r]) => [x + ',' + y, r])), front = Math.cos(kv.yaw) * Math.cos(kv.pitch) >= 0;
+  holes.map(([x, y]) => [x, y, P(x, y)]).sort((a, b) => a[2][2] - b[2][2]).forEach(([x, y, c]) => {
+    const info = holdInfo(x, y), r = lit.get(x + ',' + y), type = info.type || 'unknown', rot = ((DIR_DEG[info.dir] ?? 90) - 90) * Math.PI / 180;
+    const pts = holdOutline(type, info.w, info.h).map(([u, v]) => [x + u * Math.cos(rot) - v * Math.sin(rot), y + u * Math.sin(rot) + v * Math.cos(rot)]);
+    const dep = HOLD_DEPTH[type] || 1.8;
+    ctx.globalAlpha = r ? 1 : 0.35;
+    if (r) { ctx.beginPath(); ctx.arc(c[0], c[1], Math.max(5, 4.4 * k * c[3]), 0, Math.PI * 2); ctx.fillStyle = ROLE[r][0]; ctx.globalAlpha = .35; ctx.fill(); ctx.globalAlpha = 1; } // LED glow
+    path(pts.map(([px, py]) => P(px, py))); ctx.fillStyle = '#3d424c'; ctx.fill(); // side
+    const top = pts.map(([px, py]) => P(x + (px - x) * 0.85, y + (py - y) * 0.85, dep));
+    path(top); ctx.fillStyle = r ? '#5c6472' : '#6b7280'; ctx.fill(); ctx.strokeStyle = r ? ROLE[r][0] : '#4b5160'; ctx.lineWidth = r ? 2.5 : 1; ctx.stroke();
+    if (type === 'jug' || type === 'pocket') { const m = P(x + 0.0 * Math.cos(rot) - 0.9 * Math.sin(rot), y + 0.9 * Math.cos(rot), dep); ctx.beginPath(); ctx.arc(m[0], m[1], Math.max(1.5, 0.9 * k * m[3]), 0, Math.PI * 2); ctx.fillStyle = '#20232a'; ctx.fill(); }
+    if (type === 'edge' && front) { ctx.beginPath(); const a = top[2], b = top[3]; ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.strokeStyle = '#f5f5f5'; ctx.lineWidth = 1.5; ctx.stroke(); } // the edge you pull on
+    if (kv.hold === info.pid && info.pid != null) { ctx.beginPath(); ctx.arc(c[0], c[1], Math.max(8, 5.5 * k * c[3]), 0, Math.PI * 2); ctx.strokeStyle = ink; ctx.lineWidth = 2; ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]); }
+    ctx.globalAlpha = 1;
+    kv.hit.push([c[0], c[1], info.pid]);
   });
-  lib.climbs[it.name].h.map(([x, y, r]) => [proj(world(x, y - y0)), r]).sort((a, b) => a[0][2] - b[0][2]).forEach(([[px, py, , f], r]) => {
-    const col = (ROLE[r] || ROLE.h)[0], rad = Math.max(4, 4.2 * k * f);
-    ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.globalAlpha = .25; ctx.fillStyle = col; ctx.fill(); ctx.globalAlpha = 1;
-    ctx.lineWidth = 3; ctx.strokeStyle = col; ctx.stroke();
-  });
+  if (kv.beta && kv.beta.states) drawClimber(ctx, P, k, kv.t);
   // angle mark at the bottom edge
   const [bx, by] = proj(world(x1, 0)), [tx, ty] = proj(world(x1, H * 0.25)), [vx, vy] = proj(world(x1, H * 0.25, 0));
   ctx.strokeStyle = ink; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(vx, vy); ctx.lineTo(bx, by); ctx.lineTo(tx, ty); ctx.stroke();
@@ -2672,24 +2727,233 @@ function drawBoard() {
   Object.values(ROLE).forEach(([col, label]) => { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(lx + 5, h - 12, 5, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = muted; ctx.fillText(label, lx + 14, h - 12); lx += 24 + ctx.measureText(label).width; });
   ctx.textAlign = 'right'; ctx.fillText(`${kv.i + 1} / ${kv.list.length}`, w - 8, h - 12);
 }
+function renderHoldBox() {
+  const pid = kv.hold, box = $('#kHoldBox');
+  if (pid == null) { box.innerHTML = '<span class="muted">Tap a hold to see or correct its type.</span>'; return; }
+  const h = kLib().holes.find(x => x[3] === pid), info = h ? holdInfo(h[0], h[1]) : {};
+  box.innerHTML = `<b>Hold</b> <span class="notr">#${pid}</span> <select id="kHoldType">${HOLD_TYPES.map(([k, l]) => `<option value="${k}"${info.type === k ? ' selected' : ''}>${l}</option>`).join('')}${info.type ? '' : '<option value="" selected>Unknown</option>'}</select>` +
+    (info.w ? ` · <span>${fmt(info.w * 2.54, 0)} × ${fmt(info.h * 2.54, 0)} cm</span>` : '') +
+    (info.fixed ? ' · <span>your correction</span>' : info.conf != null ? ` · <span>label confidence ${fmt(info.conf * 100, 0)}%</span>` : '');
+}
+// competition-style cameras: glide to a preset, or keep turning
+function camTo(name, ms = 600) {
+  const [y1, p1] = CAMS[name], y0 = kv.yaw, p0 = kv.pitch, t0 = performance.now();
+  kv.orbit = false;
+  const step = now => { const t = Math.min(1, (now - t0) / ms), e = t * t * (3 - 2 * t); kv.yaw = y0 + (y1 - y0) * e; kv.pitch = p0 + (p1 - p0) * e; drawBoard(); if (t < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+function orbit() {
+  kv.orbit = !kv.orbit; const t0 = performance.now(), base = kv.yaw;
+  const step = now => { if (!kv.orbit) return; kv.yaw = base + Math.sin((now - t0) / 2600) * 1.1; drawBoard(); requestAnimationFrame(step); };
+  if (kv.orbit) requestAnimationFrame(step);
+}
+// record a camera tour of the climb (with the beta playing) as a video file
+async function recordTour() {
+  const cv = $('#kBoard'), it = kv.list[kv.i];
+  if (!it || !cv.captureStream || typeof MediaRecorder === 'undefined') { toast('Video recording is not supported in this browser'); return; }
+  const type = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+  const rec = new MediaRecorder(cv.captureStream(30), type ? { mimeType: type } : {}), parts = [];
+  rec.ondataavailable = e => e.data.size && parts.push(e.data);
+  rec.onstop = () => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(parts, { type: type || 'video/webm' }));
+    a.download = 'kilter-' + it.name.replace(/[^\w-]+/g, '_').slice(0, 40) + (type.includes('mp4') ? '.mp4' : '.webm'); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    $('#kRec').disabled = false; toast('Video saved');
+  };
+  $('#kRec').disabled = true; rec.start();
+  const shots = ['front', 'three', 'side', 'top', 'front'], moves = kv.beta && kv.beta.states ? kv.beta.states.length - 1 : 0, dur = Math.max(8000, moves * 1100 + 1500), t0 = performance.now();
+  kv.orbit = false; stopBeta();
+  const step = now => {
+    const t = Math.min(1, (now - t0) / dur), seg = t * (shots.length - 1), a = CAMS[shots[Math.floor(seg)]], b = CAMS[shots[Math.min(shots.length - 1, Math.floor(seg) + 1)]], e = seg % 1;
+    kv.yaw = a[0] + (b[0] - a[0]) * e; kv.pitch = a[1] + (b[1] - a[1]) * e; kv.t = moves * Math.min(1, t * dur / (dur - 1000));
+    drawBoard();
+    if (t < 1) requestAnimationFrame(step); else rec.stop();
+  };
+  requestAnimationFrame(step);
+}
+
+/* ---- beta engine: the most comfortable sequence of hand and foot moves for this profile's body ---- */
+// Body segments from height and arm span (anthropometric ratios, Drillis & Contini 1966), in board inches.
+function bodyDims() {
+  const hgt = +DB.settings.heightCm || 175, span = +DB.settings.spanCm || hgt, inch = 2.54;
+  const shW = 0.245 * hgt, hipW = 0.191 * hgt;
+  return { hgt: hgt / inch, span: span / inch, shW: shW / inch, hipW: hipW / inch, arm: (span - shW) / 2 / inch, torso: 0.288 * hgt / inch, leg: 0.53 * hgt / inch };
+}
+const GRIP_COST = { jug: 0.2, volume: 0.4, pinch: 0.75, pocket: 0.9, edge: 1, sloper: 0.7, foot_chip: 3 };
+function betaSolve(name, angle) {
+  const c = kLib().climbs[name]; if (!c || !c.h.length) return null;
+  const B = bodyDims(), th = angle * Math.PI / 180, reach = B.arm + B.torso + B.leg;
+  const holds = c.h.map(([x, y, r]) => { const i = holdInfo(x, y); return { x, y, r, type: i.type || 'unknown', w: i.w }; });
+  const n = holds.length, starts = [], fins = [];
+  holds.forEach((p, i) => { if (p.r === 's') starts.push(i); if (p.r === 'f') fins.push(i); });
+  if (!starts.length || !fins.length) return { error: 'This climb has no start or finish holds' };
+  const handOK = i => holds[i].r !== 'p', grip = i => {
+    const p = holds[i]; let g = GRIP_COST[p.type] ?? 0.6;
+    if (p.type === 'sloper') g += angle / 60; if (p.type === 'edge' && p.w && p.w < 3) g += 0.4; return g;
+  };
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y), mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const footOff = 1.2 + (angle < 30 ? 2.5 : angle < 45 ? 1 : 0.4); // cutting loose is cheaper on steep boards
+  // how hard a stance is to hold (Infinity = the body cannot reach it)
+  function stance(lh, rh, lf, rf) {
+    const L = holds[lh], R = holds[rh], hm = mid(L, R), fs = [lf, rf].filter(f => f >= 0).map(f => holds[f]);
+    const hs = dist(L, R); if (hs > B.span * 0.97) return Infinity;
+    let s = Math.pow(hs / B.span, 6) * 2;
+    if (L.x > R.x + 4) s += 1.5; // crossed hands
+    for (const f of fs) {
+      if (Math.max(dist(f, L), dist(f, R)) > reach * 1.02 || f.y > Math.min(L.y, R.y) + 4) return Infinity;
+      if (f.y > Math.min(L.y, R.y) - 8) s += 2.5; // foot at hand height: heel or toe hook
+    }
+    if (fs.length) {
+      const fm = fs.length === 2 ? mid(fs[0], fs[1]) : fs[0], d = dist(hm, fm);
+      if (d > reach) return Infinity;
+      s += Math.pow(d / reach, 6) * 3;
+      if (d < 0.45 * reach) s += Math.pow((0.45 * reach - d) / (0.45 * reach), 2) * 2; // all bunched up
+      if (fs.length === 2) { const fsd = dist(fs[0], fs[1]); if (fsd > 1.5 * B.leg) return Infinity; s += Math.pow(fsd / (1.5 * B.leg), 4) + (lf === rf ? 0.5 : 0); if (fs[0].x > fs[1].x + 6) s += 0.8; }
+    }
+    return s + (2 - fs.length) * footOff;
+  }
+  const key = (a, b, c2, d) => ((a * 64 + b) * 65 + (c2 + 1)) * 65 + (d + 1);
+  const goal = (lh, rh) => fins.length === 1 ? lh === fins[0] && rh === fins[0] : fins.includes(lh) && fins.includes(rh) && lh !== rh;
+  const topY = Math.max(...fins.map(i => holds[i].y)), heur = (lh, rh) => Math.max(0, topY - Math.min(holds[lh].y, holds[rh].y)) / B.span;
+  const heap = [], push = x => { heap.push(x); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (heap[p].f <= heap[i].f) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (; ;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l].f < heap[m].f) m = l; if (r < heap.length && heap[r].f < heap[m].f) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+  const best = new Map(), from = new Map();
+  const sh = starts.length === 1 ? [starts[0], starts[0]] : [...starts].sort((a, b) => holds[a].x - holds[b].x).slice(0, 2);
+  const feetOK = (f, lh, rh) => f < 0 || holds[f].r === 'p' || holds[f].y < Math.min(holds[lh].y, holds[rh].y) - 12;
+  for (let lf = -1; lf < n; lf++) for (let rf = -1; rf < n; rf++) {
+    if (!feetOK(lf, sh[0], sh[1]) || !feetOK(rf, sh[0], sh[1])) continue;
+    const s = stance(sh[0], sh[1], lf, rf); if (s === Infinity) continue;
+    const st = [sh[0], sh[1], lf, rf], k = key(...st); best.set(k, s); push({ st, g: s, f: s + heur(sh[0], sh[1]) });
+  }
+  let end = null, guard = 0;
+  while (heap.length && guard++ < 150000) {
+    const { st, g } = pop(), k0 = key(...st); if (g > best.get(k0)) continue;
+    const [lh, rh, lf, rf] = st;
+    if (goal(lh, rh)) { end = st; break; }
+    const tryMove = (ns, cost, move) => {
+      const s = stance(...ns); if (s === Infinity) return;
+      const k = key(...ns), ng = g + cost + 0.6 * s;
+      if (ng < (best.get(k) ?? Infinity)) { best.set(k, ng); from.set(k, [st, move]); push({ st: ns, g: ng, f: ng + heur(ns[0], ns[1]) }); }
+    };
+    for (let t = 0; t < n; t++) {
+      if (handOK(t)) for (const hand of [0, 1]) {
+        const cur = st[hand], other = holds[st[1 - hand]]; if (t === cur) continue;
+        const d = dist(other, holds[t]), stretch = d / B.span, md = dist(holds[cur], holds[t]), ns = hand ? [lh, t, lf, rf] : [t, rh, lf, rf];
+        if (stretch > 1.15 || md > B.arm * 2.6) continue;
+        // static if you can stand up to it from your feet with the other hand on; otherwise a deadpoint or dyno
+        const fs = [lf, rf].filter(f => f >= 0).map(f => holds[f]), fromFeet = fs.length ? Math.max(...fs.map(f => dist(f, holds[t]))) / reach : 1.1;
+        const dyn = stretch > 0.95 || fromFeet > 0.95;
+        tryMove(ns, 1 + grip(t) + 0.8 * (md / B.arm) ** 2 + (dyn ? 2.5 : 0) + (t === st[1 - hand] ? 0.4 : 0), { limb: hand ? 'RH' : 'LH', to: t, dyn });
+      }
+      for (const foot of [2, 3]) {
+        if (t === st[foot] || !feetOK(t, lh, rh)) continue;
+        const ns = [...st]; ns[foot] = t; tryMove(ns, 0.8 + (holds[t].type === 'foot_chip' ? 0.3 : 0.1), { limb: foot === 2 ? 'LF' : 'RF', to: t });
+      }
+    }
+    for (const foot of [2, 3]) if (st[foot] >= 0) { const ns = [...st]; ns[foot] = -1; tryMove(ns, 0.5, { limb: foot === 2 ? 'LF' : 'RF', to: -1 }); }
+  }
+  if (!end) return { error: 'No beta found for your body on this climb' };
+  const states = [end], moves = [];
+  for (let k = key(...end); from.has(k);) { const [prev, mv] = from.get(k); states.unshift(prev); moves.unshift(mv); k = key(...prev); }
+  return { holds, states, moves, body: B };
+}
+function renderBeta() {
+  const b = kv.beta, el = $('#kBeta');
+  if (!b) { el.innerHTML = ''; return; }
+  if (b.error) { el.innerHTML = `<p class="muted">${b.error}.</p>`; return; }
+  const LIMB = { LH: 'Left hand', RH: 'Right hand', LF: 'Left foot', RF: 'Right foot' }, TYPE = Object.fromEntries(HOLD_TYPES);
+  const s0 = b.states[0], ft = s0.slice(2).filter(f => f >= 0).length;
+  el.innerHTML = `<ol class="beta"><li data-step="0">Start: ${s0[0] === s0[1] ? 'hands matched on the start hold' : 'hands on the start holds'} · ${ft === 2 ? 'both feet on' : ft === 1 ? 'one foot on' : 'feet off'}</li>` + b.moves.map((m, i) => {
+    const p = b.holds[m.to], prev = b.holds[b.states[i][{ LH: 0, RH: 1, LF: 2, RF: 3 }[m.limb]]];
+    const cm = prev && p ? fmt(Math.hypot(p.x - prev.x, p.y - prev.y) * 2.54, 0) : null;
+    return `<li data-step="${i + 1}">${LIMB[m.limb]}: ${m.to < 0 ? 'cut loose' : `${TYPE[p.type] || 'Hold'}${p.r === 'f' ? ' · finish' : ''}${cm ? ` · ${cm} cm` : ''}${m.dyn ? ' · dynamic' : ''}`}</li>`;
+  }).join('') + '</ol>';
+}
+// joint positions (board inches, d = distance off the board) for a moment of the beta
+function climberPose(t) {
+  const b = kv.beta, B = b.body, th = kv.angle * Math.PI / 180, i = Math.min(b.states.length - 1, Math.floor(t)), e = t - i;
+  const s0 = b.states[i], s1 = b.states[Math.min(b.states.length - 1, i + 1)], at = j => j >= 0 ? b.holds[j] : null;
+  const end = (k, d) => { // a hand or foot, moving along an arc when its hold changes
+    const a = at(s0[k]), c = at(s1[k]); if (!a && !c) return null;
+    const A = a || c, C = c || a, lift = a && c && s0[k] !== s1[k] ? Math.sin(Math.PI * e) * 6 : 0;
+    return { x: A.x + (C.x - A.x) * e, y: A.y + (C.y - A.y) * e, d: d + lift };
+  };
+  const LH = end(0, 1.5), RH = end(1, 1.5), LF = end(2, 1), RF = end(3, 1), hm = { x: (LH.x + RH.x) / 2, y: (LH.y + RH.y) / 2 };
+  const fs = [LF, RF].filter(Boolean), fm = fs.length ? { x: mean(fs.map(f => f.x)), y: mean(fs.map(f => f.y)) } : { x: hm.x, y: hm.y - (B.arm + B.torso + B.leg) * 0.9 };
+  const D = Math.hypot(fm.x - hm.x, fm.y - hm.y) || 1, u = { x: (fm.x - hm.x) / D, y: (fm.y - hm.y) / D }, side = { x: -u.y, y: u.x };
+  const sgn = side.x >= 0 ? 1 : -1, s = Math.min(Math.max(D * 0.3, B.arm * 0.45), B.arm * 0.9), hp = Math.min(s + B.torso, Math.max(s + B.torso * 0.6, D - B.leg * 0.35));
+  const dS = 7 + 10 * Math.sin(th), dP = 9 + 14 * Math.sin(th) + (fs.length ? 0 : 6);
+  const at2 = (r, wdt, d) => [-1, 1].map(k => ({ x: hm.x + u.x * r + side.x * sgn * k * wdt / 2, y: hm.y + u.y * r + side.y * sgn * k * wdt / 2, d }));
+  const [lS, rS] = at2(s, B.shW, dS), [lP, rP] = at2(hp, B.hipW, dP);
+  const head = { x: hm.x + u.x * (s - 9), y: hm.y + u.y * (s - 9), d: dS + 3 };
+  const hang = (P0, k) => ({ x: P0.x + k * 3, y: P0.y - B.leg * 0.85, d: P0.d + 8 });
+  // two-bone IK: the elbow or knee sits where both segments fit, bent away from the wall and outwards
+  const ik = (r, t2, a, c, out) => {
+    const dx = t2.x - r.x, dy = t2.y - r.y, dd = t2.d - r.d, L = Math.hypot(dx, dy, dd) || 1, l = Math.min(L, a + c - 0.01);
+    const along = (a * a - c * c + l * l) / (2 * l), hgt = Math.sqrt(Math.max(0, a * a - along * along));
+    const ax = dx / L, ay = dy / L, az = dd / L; let bx = out, by = -0.3, bz = 1; const dot = bx * ax + by * ay + bz * az; bx -= dot * ax; by -= dot * ay; bz -= dot * az;
+    const bl = Math.hypot(bx, by, bz) || 1;
+    return { x: r.x + ax * along + bx / bl * hgt, y: r.y + ay * along + by / bl * hgt, d: r.d + az * along + bz / bl * hgt };
+  };
+  const ua = B.arm * 0.47, fa = B.arm * 0.53, th2 = B.leg * 0.5;
+  const lf2 = LF || hang(lP, -1), rf2 = RF || hang(rP, 1);
+  return { head, lS, rS, lP, rP, LH, RH, LF: lf2, RF: rf2, lE: ik(lS, LH, ua, fa, -1), rE: ik(rS, RH, ua, fa, 1), lK: ik(lP, lf2, th2, th2, -1), rK: ik(rP, rf2, th2, th2, 1) };
+}
+function drawClimber(ctx, P, k, t) {
+  const p = climberPose(t), Q = q => P(q.x, q.y, q.d), col = '#e5484d', w = Math.max(2, 1.8 * k);
+  const seg = (a, b, wd = w) => { const A = Q(a), C = Q(b); ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(C[0], C[1]); ctx.lineWidth = wd; ctx.lineCap = 'round'; ctx.strokeStyle = col; ctx.stroke(); };
+  seg(p.lS, p.rS); seg(p.lP, p.rP); seg({ x: (p.lS.x + p.rS.x) / 2, y: (p.lS.y + p.rS.y) / 2, d: p.lS.d }, { x: (p.lP.x + p.rP.x) / 2, y: (p.lP.y + p.rP.y) / 2, d: p.lP.d }, w * 1.6);
+  seg(p.lS, p.lE); seg(p.lE, p.LH); seg(p.rS, p.rE); seg(p.rE, p.RH); seg(p.lP, p.lK); seg(p.lK, p.LF); seg(p.rP, p.rK); seg(p.rK, p.RF);
+  const hd = Q(p.head); ctx.beginPath(); ctx.arc(hd[0], hd[1], Math.max(4, 4.2 * k * hd[3]), 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+}
+function stopBeta() { kv.anim++; $('#kPlay') && ($('#kPlay').textContent = '▶ Play beta'); }
+function playBeta() {
+  const b = kv.beta; if (!b || !b.states) return;
+  if ($('#kPlay').textContent.startsWith('❚❚')) { stopBeta(); return; }
+  const run = ++kv.anim, last = b.states.length - 1; if (kv.t >= last) kv.t = 0;
+  let prev = performance.now(); $('#kPlay').textContent = '❚❚ Pause';
+  const step = now => {
+    if (run !== kv.anim) return;
+    kv.t = Math.min(last, kv.t + (now - prev) / 1000); prev = now; markStep(); drawBoard();
+    if (kv.t < last) requestAnimationFrame(step); else stopBeta();
+  };
+  requestAnimationFrame(step);
+}
+function markStep() { const s = Math.round(kv.t); $('#kBeta').querySelectorAll('[data-step]').forEach(li => li.classList.toggle('on', +li.dataset.step === s)); }
 function initBoard() {
-  const cv = $('#kBoard'), pts = new Map(); let pinch = 0;
-  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); });
+  const cv = $('#kBoard'), pts = new Map(); let pinch = 0, moved = 0;
+  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; kv.orbit = false; });
   cv.addEventListener('pointermove', e => {
     if (!pts.has(e.pointerId)) return;
-    const [ox, oy] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
+    const [ox, oy] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); moved += Math.abs(e.clientX - ox) + Math.abs(e.clientY - oy);
     if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) kv.zoom = Math.max(.5, Math.min(4, kv.zoom * d / pinch)); pinch = d; }
     else { kv.yaw += (e.clientX - ox) * 0.01; kv.pitch = Math.max(-1.3, Math.min(1.3, kv.pitch + (e.clientY - oy) * 0.01)); }
     drawBoard();
   });
-  const up = e => { pts.delete(e.pointerId); pinch = 0; };
+  const up = e => {
+    if (pts.size === 1 && moved < 6 && e.type === 'pointerup') { // a tap: pick the nearest hold
+      const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+      const near = kv.hit.reduce((m, h) => { const d = Math.hypot(h[0] - x, h[1] - y); return d < m[0] ? [d, h[2]] : m; }, [18, null]);
+      kv.hold = near[1]; renderHoldBox(); drawBoard();
+    }
+    pts.delete(e.pointerId); pinch = 0;
+  };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   cv.addEventListener('wheel', e => { e.preventDefault(); kv.zoom = Math.max(.5, Math.min(4, kv.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1))); drawBoard(); }, { passive: false });
-  cv.addEventListener('dblclick', () => { kv.yaw = -0.45; kv.pitch = 0.15; kv.zoom = 1; drawBoard(); });
+  cv.addEventListener('dblclick', () => camTo('three'));
+  $('#kCams').addEventListener('click', e => { const b = e.target.closest('[data-cam]'); if (!b) return; if (b.dataset.cam === 'orbit') orbit(); else camTo(b.dataset.cam); });
+  $('#kRec').onclick = recordTour;
+  $('#kPlay').onclick = playBeta;
+  $('#kBeta').addEventListener('click', e => { const li = e.target.closest('[data-step]'); if (!li) return; stopBeta(); kv.t = +li.dataset.step; markStep(); drawBoard(); });
+  $('#kHoldBox').addEventListener('change', e => {
+    if (e.target.id !== 'kHoldType' || kv.hold == null) return;
+    const fix = DB.settings.holdFix = DB.settings.holdFix || {};
+    if (e.target.value) fix[kv.hold] = e.target.value; else delete fix[kv.hold];
+    save(); climbChanged(); toast('Hold type saved for every climb');
+  });
   $('#kPrev').onclick = () => showClimb(kv.i - 1);
   $('#kNext').onclick = () => showClimb(kv.i + 1);
   $('#kPick').onchange = () => showClimb(+$('#kPick').value);
-  $('#kAng').oninput = () => { kv.angle = +$('#kAng').value; kv.sug = suggestStyles(kv.list[kv.i] ? kv.list[kv.i].name : '', kv.angle); renderStyleChips('#kVStyles', kv.sel, kv.sug); drawBoard(); };
+  $('#kAng').oninput = () => { kv.angle = +$('#kAng').value; climbChanged(); };
   $('#kVStyles').addEventListener('click', e => { const b = e.target.closest('[data-style]'); if (!b) return; toggleStyle(kv.sel, b.dataset.style); renderStyleChips('#kVStyles', kv.sel, kv.sug); });
   $('#kSaveStyles').onclick = () => {
     const it = kv.list[kv.i]; if (!it) return;
@@ -2702,6 +2966,7 @@ function initBoard() {
     save(); refreshSkills(); toast(`Auto-tagged ${n} climbs. Check them in the 3D viewer.`, 5000);
   };
 }
+
 function initSkills() {
   DB.climbs = DB.climbs || [];
   $('#kGrade').innerHTML = GRADES.map((g, i) => `<option value="${i}">${g} / V${VMAP[i]}</option>`).join('');
@@ -3557,7 +3822,7 @@ function init() {
   if (!navigator.bluetooth) $('#noBt').classList.remove('hidden');
   const st = DB.settings;
   $('#hand').value = st.hand; $('#grip').value = st.grip; $('#edge').value = st.edge; $('#isoFinger').value = st.isoFinger || ''; $('#setup').value = st.setup || 'below'; renderIsoNote();
-  $('#sBw').value = st.bw; $('#sPrep').value = st.prep; $('#sSound').value = st.sound ? '1' : '0';
+  $('#sBw').value = st.bw; $('#sHeight').value = st.heightCm || ''; $('#sSpan').value = st.spanCm || ''; $('#sPrep').value = st.prep; $('#sSound').value = st.sound ? '1' : '0';
   renderTestPicker();
 
   $('#btnConnect').onclick = connectBt;
@@ -3637,6 +3902,7 @@ function init() {
   });
   ['hand', 'grip', 'edge', 'isoFinger', 'setup'].forEach(id => $('#' + id).addEventListener('change', e => { DB.settings[id] = id === 'edge' ? +e.target.value : e.target.value; save(); renderIsoNote(); updateWarn(); renderHelper(); renderProgram(); renderWarmup(); renderRehabMax(); }));
   $('#sBw').addEventListener('change', e => { DB.settings.bw = +e.target.value || 70; save(); });
+  ['sHeight:heightCm', 'sSpan:spanCm'].forEach(x => { const [id, k] = x.split(':'); $('#' + id).addEventListener('change', e => { const v = +e.target.value; if (v >= 100 && v <= 240) DB.settings[k] = v; else delete DB.settings[k]; save(); }); });
   $('#sPrep').addEventListener('change', e => { DB.settings.prep = Math.min(30, Math.max(2, +e.target.value || 5)); e.target.value = DB.settings.prep; save(); });
   $('#sLang').innerHTML = Object.entries(LANGS).map(([k, v]) => `<option value="${k}">${v}</option>`).join(''); $('#sLang').value = LANG; $('#sLang').addEventListener('change', e => setLang(e.target.value));
   $('#sSound').addEventListener('change', e => { DB.settings.sound = e.target.value === '1'; save(); });
@@ -3699,7 +3965,7 @@ function init() {
 
 /* ================= update check ================= */
 // GitHub Pages and the browser may serve an old copy for a while. BUILD is set by tools/stamp_build.py before each commit.
-const BUILD = 'a0fd1b817b7c';
+const BUILD = 'be41d48fd454';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

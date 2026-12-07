@@ -187,8 +187,11 @@ def flow_kilter_import(app):
     print('flow: Kilter import, 3D viewer and grade badges')
     tmp = ROOT / 'tests' / '.tmp'
     tmp.mkdir(exist_ok=True)
-    lib = {'kind': 'fingerlab-kilter-library', 'layout': 'test', 'holes': [[x, y, 1] for x in range(0, 160, 8) for y in range(4, 160, 8)],
-           'climbs': {'Dyno Test': {'h': [[40, 12, 's'], [48, 12, 's'], [60, 70, 'h'], [80, 140, 'f'], [30, 4, 'p']], 'g': {'40': '7a', '30': '6c'}, 'by': 'setter'},
+    holes = [[x, y, 1, 1000 + i] for i, (x, y) in enumerate((x, y) for x in range(0, 160, 8) for y in range(4, 160, 8))]
+    pid = {(h[0], h[1]): h[3] for h in holes}
+    lib = {'kind': 'fingerlab-kilter-library', 'layout': 'test', 'holes': holes,
+           'types': {str(pid[(56, 92)]): ['jug', 'up', 4, 3, False, 0.5], str(pid[(40, 12)]): ['edge', 'up', 4, 3, False, 0.4]},
+           'climbs': {'Dyno Test': {'h': [[40, 60, 's'], [48, 60, 's'], [56, 92, 'h'], [64, 124, 'f'], [32, 4, 'p'], [48, 20, 'p']], 'g': {'40': '7a', '30': '6c'}, 'by': 'setter'},
                       'Project Test': {'h': [[40, 12, 's'], [60, 40, 'h'], [80, 80, 'f']], 'g': {'40': '7b'}, 'by': 'you'}}}
     export = {'ascents': [{'climb': 'Dyno Test', 'angle': 40, 'count': 1, 'stars': 3, 'climbed_at': '2026-11-02 18:00:00', 'grade': '7a'},
                           {'climb': 'Dyno Test', 'angle': 40, 'count': 1, 'stars': 3, 'climbed_at': '2026-11-20 18:00:00', 'grade': '7a'}],
@@ -225,6 +228,22 @@ def flow_kilter_import(app):
     page.goto('http://fingerlab.test/')
     page.wait_for_timeout(900)
     check(page.evaluate("() => Object.keys(kLib().climbs).length") == 2, 'hold library still there after reload')
+    page.evaluate("() => { DB.settings.heightCm = 187; DB.settings.spanCm = 190; switchView('skills'); refreshBoard(); showClimb(kv.list.findIndex(x => x.name === 'Dyno Test')); document.querySelectorAll('.celebrate').forEach(e => e.remove()); }")
+    beta = page.evaluate("() => kv.beta && kv.beta.states ? kv.beta.moves.length : (kv.beta || {}).error")
+    check(isinstance(beta, int) and beta >= 2, f'beta found for a 187 cm climber ({beta} moves)')
+    check(page.evaluate("() => $('#kBeta').querySelectorAll('li').length") == beta + 1, 'beta listed move by move')
+    page.click('#kPlay'); page.wait_for_timeout(700)
+    check(page.evaluate('() => kv.t') > 0, 'the beta plays')
+    page.click('[data-cam=side]'); page.wait_for_timeout(800)
+    check(abs(page.evaluate('() => kv.yaw') + 1.45) < 0.01, 'side camera')
+    page.query_selector('#kBoard').scroll_into_view_if_needed()
+    box = page.query_selector('#kBoard').bounding_box()
+    page.click('[data-cam=front]'); page.wait_for_timeout(800)
+    h = page.evaluate("() => kv.hit.find(x => x[2] === %d)" % pid[(40, 12)])
+    page.mouse.click(box['x'] + h[0], box['y'] + h[1]); page.wait_for_timeout(200)
+    check(page.evaluate('() => kv.hold') == pid[(40, 12)], 'tapping a hold selects it')
+    page.select_option('#kHoldType', 'sloper'); page.wait_for_timeout(200)
+    check(page.evaluate("() => DB.settings.holdFix[%d]" % pid[(40, 12)]) == 'sloper', 'a corrected hold type is saved')
     ids = page.evaluate("() => GRADE_BADGES.map(b => b[0])")
     check(ids[0] == 'grade-6a' and 'grade-7a' in ids and ids[-1] == 'grade-8c', f'all-round badges run from 6a to 8c ({ids})')
     no_errors(page, 'Kilter import')

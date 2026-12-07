@@ -1,12 +1,15 @@
 """Build a personal Kilter hold library for FingerLab (stays on your computer, never in the repo).
 
-    python3 tools/kilter_library.py personal/export-<user>.json personal/kilter_splits.sqlite personal/kilter-library.json
+    python3 tools/kilter_library.py personal/export-<user>.json personal/kilter_splits.sqlite personal/kilter-library.json [hold-types.json]
 
 Inputs:  your Aurora data export (ascents, attempts, climbs you set) and a Kilter climb database
          (BoardLib / Hugging Face SQLite with tables kilter_* , placements, holes).
 Output:  JSON that FingerLab imports next to the logbook (Kilter → Import): for every climb in your
          logbook, its lit holds (x, y in board inches, role), the grade at each angle, quality and setter,
          plus the board's hole grid for drawing. Only your own climbs, so the file stays small.
+Optional: CruxCoach's hold-type labels (androidApp/src/main/assets/hold_types/kilter.json in
+         https://github.com/CruxCoach/CruxCoach, CC BY 4.0) add each hold's type, direction and size,
+         which the viewer draws as generic shapes and uses for style suggestions.
 """
 import json
 import re
@@ -23,7 +26,20 @@ def gidx(g):
     return GRADES.index(g) if g in GRADES else None
 
 
-def main(export_path, db_path, out_path):
+def hold_types(path):
+    """placement id -> [type, direction, width_in, height_in, foot_only, confidence] for the Original layout."""
+    d = json.load(open(path, encoding='utf-8'))
+    out = {}
+    for h in d.get('holds', []):
+        if h.get('layoutId') != 1 or not h.get('type'):
+            continue
+        w, ht = (h.get('footprintCm') or [None, None])[:2]
+        out[str(h['placement'])] = [h['type'], h.get('direction') or 'all_round', round(w / 2.54, 1) if w else None,
+                                   round(ht / 2.54, 1) if ht else None, bool(h.get('footOnly')), (h.get('confidence') or {}).get('type')]
+    return out
+
+
+def main(export_path, db_path, out_path, types_path=None):
     exp = json.load(open(export_path, encoding='utf-8'))
     db = sqlite3.connect(db_path)
     hole = {pid: (x, y, s) for pid, x, y, s in db.execute(
@@ -69,11 +85,14 @@ def main(export_path, db_path, out_path):
         if c['name'] in missing:
             missing.remove(c['name'])
 
-    board = sorted({(x, y, s) for x, y, s in hole.values()})
-    out = {'kind': 'fingerlab-kilter-library', 'layout': 'Kilter Board Original', 'holes': [list(h) for h in board], 'climbs': climbs}
+    board = sorted([x, y, s, pid] for pid, (x, y, s) in hole.items())  # placement id last: it keys the hold types
+    out = {'kind': 'fingerlab-kilter-library', 'layout': 'Kilter Board Original', 'holes': board, 'climbs': climbs}
+    if types_path:
+        out['types'] = hold_types(types_path)
+        out['typesCredit'] = 'Hold types by CruxCoach (https://github.com/CruxCoach/CruxCoach), CC BY 4.0'
     json.dump(out, open(out_path, 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
     print(f'{len(climbs)} climbs with holds, {len(missing)} not found: {missing}')
 
 
 if __name__ == '__main__':
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:5])

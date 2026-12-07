@@ -12,7 +12,7 @@ Where everything lives, and how to change it without making a mess. The user-fac
 | `manifest.webmanifest`, `assets/` | Install-as-app data and icons. |
 | `tests/` | Browser tests (Playwright, Python). See **Tests**. |
 | `tools/stamp_build.py` | Sets the build id before each commit. See **Releasing**. |
-| `tools/kilter_library.py` | Makes your personal Kilter hold library for the 3D viewer: `python3 tools/kilter_library.py personal/export-<user>.json personal/kilter_splits.sqlite personal/kilter-library.json` (database: Hugging Face `Ken1m/KilterBoard`). |
+| `tools/kilter_library.py` | Makes your personal Kilter hold library for the 3D viewer: `python3 tools/kilter_library.py personal/export-<user>.json personal/kilter_splits.sqlite personal/kilter-library.json personal/cruxcoach-kilter-hold-types.json` (database: Hugging Face `Ken1m/KilterBoard`; hold types: CruxCoach `androidApp/src/main/assets/hold_types/kilter.json`, CC BY 4.0). |
 | `personal/` | Git-ignored, never published: your Aurora export, the Kilter database and your hold library. |
 
 Scripts load in this order: `translations.js`, `i18n.js`, then the app script. They share globals (plain scripts, no modules).
@@ -41,7 +41,7 @@ Sections are marked `/* ================= name ================= */`, in this or
 | train screen: test picker, injury warnings, rehab max | `renderTestPicker`, `updateWarn`, `riskyTest(h)`, `rehabMaxOn(h)` | Safeguards take the hand being tested. |
 | injuries, taping | `SCHOFFL`, `fullClimbOK`, `renderTaping` | Schöffl & Schöffl 2006 timeline. |
 | weight | `refreshWeight`, `initWeight` | |
-| Kilter log, skill hexagon and 3D board viewer | `refreshSkills`, `importKilter` (readers `kilterFromCSV`, `kilterFromAurora`, merged by `addClimbs`), `refreshBoard`/`drawBoard`, `suggestStyles`, `GRADES` | The import takes several files at once: BoardLib CSV, Aurora data export (JSON) and the hold library (`DB.kilterLib`, made by `tools/kilter_library.py`). Aurora has no tries per send, so tries = 1 + attempts since the previous send. Style suggestions are geometric guesses (Kilter stores no hold types) and are marked `autoStyles` until confirmed. |
+| Kilter log, skill hexagon and 3D board viewer | `refreshSkills`, `importKilter` (readers `kilterFromCSV`, `kilterFromAurora`, merged by `addClimbs`), `refreshBoard`/`drawBoard` (generic hold shapes from `holdInfo`, cameras `camTo`/`orbit`, `recordTour`), `suggestStyles`, beta engine `betaSolve` → `renderBeta`, `climberPose`/`drawClimber`, `GRADES` | The import takes several files at once: BoardLib CSV, Aurora data export (JSON) and the hold library (`DB.kilterLib`, made by `tools/kilter_library.py`). Aurora has no tries per send, so tries = 1 + attempts since the previous send. Hold types come from CruxCoach's CC BY 4.0 labels (merged into the library by the tool; credit shown in the viewer); the user's corrections live in `DB.settings.holdFix` (placement id → type). Hold shapes are generic, never copies of the real holds. Style suggestions are marked `autoStyles` until confirmed. The beta is an A* search over hand/foot stances, with body segments from height and arm span (`DB.settings.heightCm`, `spanCm`): cost = moves + grip + stretch + dynamic moves. |
 | outdoor climbing log | `refreshOutdoor`, `initOutdoor` | |
 | push missions | `renderMissions`, `missionFor`, `EXERCISES`, `LADDER` | Daily missions and the handstand road. |
 | test calendar | `testsOn`, `requiredHands`, `testDone` | `requiredHands()` alone decides which hands a test needs. |
@@ -71,7 +71,7 @@ python3 tests/run_tests.py --update   # accept an intended visible change
 ```
 
 - **Snapshots** (`tests/snapshots.json`): the text of every screen in all 8 languages, with `tests/fixture.json` data and a fixed clock. Any change shows as a diff; a refactor must leave them identical.
-- **Flows**: level popup, Both hands (with and without injury, stopped half-way), Stop & discard and delete confirmations, weight and Kilter forms, Kilter import + 3D viewer + grade badges (synthetic files only), warm-up stop and continue. Any JavaScript error fails the run.
+- **Flows**: level popup, Both hands (with and without injury, stopped half-way), Stop & discard and delete confirmations, weight and Kilter forms, Kilter import + 3D viewer (cameras, hold correction, beta) + grade badges (synthetic files only), warm-up stop and continue. Any JavaScript error fails the run.
 - `tests/make_fixture.py` rebuilds the fixture by driving the app in Demo mode (then run with `--update`).
 - Add a flow to `run_tests.py` for every bug fixed or feature added.
 
