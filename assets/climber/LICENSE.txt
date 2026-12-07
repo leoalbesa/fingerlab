@@ -1,0 +1,4 @@
+climber.glb and idle.glb are built by tools/build_climber.mjs from Quaternius' Universal Base Characters (Standard)
+and Universal Animation Library (Standard): https://quaternius.com
+License: CC0 1.0 Universal (public domain), https://creativecommons.org/publicdomain/zero/1.0/
+Models by @Quaternius

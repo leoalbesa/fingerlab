@@ -1,7 +1,7 @@
 """Stamp a new build id before every commit:  python3 tools/stamp_build.py
 
 The app compares its BUILD with the one in the live index.html to show "New version available", and the
-?v= on the script tags makes browsers fetch the new i18n.js / translations.js instead of a cached copy.
+?v= on the script tags (and on the import of climber3d.js) makes browsers fetch the new files instead of a cached copy.
 The id is a hash of the app files, so it changes whenever any of them changes.
 """
 import hashlib
@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-APP_FILES = ['index.html', 'i18n.js', 'translations.js']
+APP_FILES = ['index.html', 'i18n.js', 'translations.js', 'climber3d.js']
 
 index = (ROOT / 'index.html').read_text(encoding='utf-8')
 neutral = re.sub(r"const BUILD = '[0-9a-f]{12}'", "const BUILD = ''", index)

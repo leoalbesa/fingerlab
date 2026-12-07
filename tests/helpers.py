@@ -50,7 +50,7 @@ class App:
     def open(self, data=None, lang='en', fixed_time=None, viewport=(1300, 900)):
         page = self.browser.new_page(viewport={'width': viewport[0], 'height': viewport[1]}, locale='en-US', timezone_id='Europe/Madrid')
         page.errors = []
-        page.on('pageerror', lambda e: page.errors.append(str(e)))
+        page.on('pageerror', lambda e: page.errors.append(str(e) + (' @ ' + e.stack.split(chr(10))[1].strip() if getattr(e, 'stack', None) and chr(10) in e.stack else '')))
         page.route('**/*', _serve)
         if fixed_time:
             page.clock.set_fixed_time(fixed_time)

@@ -209,6 +209,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 #painLive button.active{background:var(--accent);border-color:var(--accent);color:#fff}
 #painLive button.active.hi{background:var(--danger);border-color:var(--danger)}
 </style>
+<!-- three.js for the 3D climber, kept in the repo (assets/vendor) so it works offline -->
+<script type="importmap">{ "imports": { "three": "./assets/vendor/three/build/three.module.min.js", "three/addons/": "./assets/vendor/three/examples/jsm/" } }</script>
 </head>
 <body>
 <header>
@@ -510,6 +512,7 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
     <div class="card">
       <h3>Your climber</h3>
       <canvas id="profChar" style="height:380px"></canvas>
+      <canvas id="profChar3d" class="hidden" style="height:380px;width:100%;touch-action:none;cursor:grab"></canvas>
       <div class="params" id="profLook" style="grid-template-columns:repeat(auto-fill,minmax(120px,1fr))">
         <div><label>Skin</label><select data-look="skin"><option value="0">Light</option><option value="1">Medium-light</option><option value="2">Medium</option><option value="3">Medium-dark</option><option value="4">Dark</option></select></div>
         <div><label>Hair</label><select data-look="hair"><option value="short">Short</option><option value="long">Long</option><option value="bun">Bun</option><option value="shaved">Shaved</option></select></div>
@@ -659,8 +662,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="translations.js?v=2ebaabd6c88e"></script>
-<script src="i18n.js?v=2ebaabd6c88e"></script>
+<script src="translations.js?v=8bc4e5a71693"></script>
+<script src="i18n.js?v=8bc4e5a71693"></script>
 <script>
 /* ================= helpers ================= */
 const $ = s => document.querySelector(s);
@@ -2862,12 +2865,14 @@ function drawBoard() {
     ctx.globalAlpha = 1;
     kv.hit.push([c[0], c[1], info.pid]);
   });
-  if (kv.beta && kv.beta.states) drawClimber(ctx, P, k, kv.t);
+  kv.view = { w, h, yaw: kv.yaw, pitch: kv.pitch, k, D, W: (x, y, d = 0) => world(x, y - y0, th, d), floorY: -H * Math.cos(th) / 2 };
   renderLoads();
   // angle mark at the bottom edge
   const [bx, by] = proj(world(x1, 0)), [tx, ty] = proj(world(x1, H * 0.25)), [vx, vy] = proj(world(x1, H * 0.25, 0));
   ctx.strokeStyle = ink; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(vx, vy); ctx.lineTo(bx, by); ctx.lineTo(tx, ty); ctx.stroke();
   ctx.fillStyle = ink; ctx.font = '600 13px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(kv.angle + '°', Math.max(tx, vx) + 6, (ty + vy) / 2);
+  // the climber last: in front of the holds and the angle mark
+  if (kv.beta && kv.beta.states) { const c3 = boardClimber3D(); if (c3) ctx.drawImage(c3, 0, 0, w, h); else drawClimber(ctx, P, k, kv.t); }
   ctx.font = '12px system-ui, sans-serif'; let lx = 8;
   Object.values(ROLE).forEach(([col, label]) => { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(lx + 5, h - 12, 5, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = muted; ctx.fillText(label, lx + 14, h - 12); lx += 24 + ctx.measureText(label).width; });
   ctx.textAlign = 'right'; ctx.fillText(`${kv.i + 1} / ${kv.list.length}`, w - 8, h - 12);
@@ -2909,7 +2914,7 @@ function renderHoldBox() {
 function camTo(name, ms = 600) {
   const [y1, p1] = CAMS[name], y0 = kv.yaw, p0 = kv.pitch, t0 = performance.now();
   kv.orbit = false;
-  const step = now => { const t = Math.min(1, (now - t0) / ms), e = t * t * (3 - 2 * t); kv.yaw = y0 + (y1 - y0) * e; kv.pitch = p0 + (p1 - p0) * e; drawBoard(); if (t < 1) requestAnimationFrame(step); };
+  const step = now => { const t = Math.min(1, Math.max(0, now - t0) / ms), e = t * t * (3 - 2 * t); kv.yaw = y0 + (y1 - y0) * e; kv.pitch = p0 + (p1 - p0) * e; drawBoard(); if (t < 1) requestAnimationFrame(step); };
   requestAnimationFrame(step);
 }
 function orbit() {
@@ -2966,7 +2971,7 @@ function bodyFrame(LH, RH, LF, RF, B, th) {
   const dS = 6 + 8 * Math.sin(th), dP = 5 + 8 * Math.sin(th) + (fs.length ? 0 : 8);
   const at = (r, wdt, d) => [-1, 1].map(k => ({ x: hm.x + u.x * r + side.x * sgn * k * wdt / 2, y: hm.y + u.y * r + side.y * sgn * k * wdt / 2, d }));
   const [lS, rS] = at(s, B.shW, dS), [lP, rP] = at(hp, B.hipW, dP);
-  const hang = (P0, k) => ({ x: P0.x + k * 3, y: P0.y - B.leg * 0.85, d: P0.d + 8 }); // a foot off the wall
+  const hang = (P0, k) => ({ x: P0.x + k * 3, y: Math.max(2, P0.y - B.leg * 0.85), d: P0.d + 8 }); // a foot off the wall (not below the floor)
   return { lS, rS, lP, rP, head: { x: hm.x + u.x * (s - 9), y: hm.y + u.y * (s - 9), d: dS + 3 }, LF: LF || hang(lP, -1), RF: RF || hang(rP, 1) };
 }
 // centre of mass from segment masses (Winter 2009): head 8.1 %, trunk 49.7 %, each arm 5 %, each leg 16.1 %; limbs as straight lines
@@ -3150,7 +3155,7 @@ function renderBeta() {
 }
 // joint positions (board inches, d = distance off the board) for a moment of the beta
 function climberPose(t) {
-  const b = kv.beta, B = b.body, th = kv.angle * Math.PI / 180, i = Math.min(b.states.length - 1, Math.floor(t)), e = t - i;
+  const b = kv.beta, B = b.body, th = kv.angle * Math.PI / 180, i = Math.max(0, Math.min(b.states.length - 1, Math.floor(t))), e = Math.max(0, Math.min(1, t - i));
   const s0 = b.states[i], s1 = b.states[Math.min(b.states.length - 1, i + 1)], at = j => j >= 0 ? b.holds[j] : null;
   const end = (k, d) => { // a hand or foot, moving along an arc when its hold changes
     const a = at(s0[k]), c = at(s1[k]); if (!a && !c) return null;
@@ -3235,7 +3240,7 @@ function playBeta() {
   let prev = performance.now(); $('#kPlay').textContent = '❚❚ Pause';
   const step = now => {
     if (run !== kv.anim) return;
-    kv.t = Math.min(last, kv.t + (now - prev) / 1000); prev = now; markStep(); drawBoard();
+    kv.t = Math.min(last, kv.t + Math.max(0, now - prev) / 1000); prev = now; markStep(); drawBoard();
     if (kv.t < last) requestAnimationFrame(step); else stopBeta();
   };
   requestAnimationFrame(step);
@@ -4082,7 +4087,35 @@ function drawHead(ctx, X, Y, k, H, look, skin) {
   ctx.globalAlpha = look.hair === 'shaved' ? 0.35 : 1; ctx.beginPath(); ctx.ellipse(X(0), Y(hy + rh * 0.45), rw * 1.04 * k, rh * 0.6 * k, 0, Math.PI, 0); ctx.fillStyle = hc; ctx.fill(); ctx.globalAlpha = 1;
   ctx.fillStyle = '#2b211b'; [-1, 1].forEach(sd => { ctx.beginPath(); ctx.arc(X(sd * rw * 0.38), Y(hy + rh * 0.05), Math.max(1, 0.006 * H * k), 0, Math.PI * 2); ctx.fill(); }); // eyes
 }
+// The 3D climber (climber3d.js on three.js, model by Quaternius, CC0) loads the first time a view needs it. Until then, and
+// on a device without WebGL, the 2D drawings below stay.
+let c3d = null, C3D = null;
+function climber3d() {
+  if (!c3d) c3d = import('./climber3d.js?v=' + BUILD).then(() => window.Climber3D.ready).then(() => (C3D = window.Climber3D))
+    .catch(e => { console.warn('3D climber unavailable:', e && e.message); return null; });
+  return c3d;
+}
+// your body for the 3D model: height, span and each segment's thickness next to a typical body of your height (BMI 22)
+function body3D() {
+  const b = bodyShape(profileNumbers()), t = bodyShape({ h: b.H, span: b.S, bw: 22 * (b.H / 100) ** 2, sc: {} });
+  return { h: b.H, span: b.S, ratio: { ua: b.rUA / t.rUA, fa: b.rFA / t.rFA, th: b.rTh / t.rTh, sh: b.rSh / t.rSh, chest: b.chest / t.chest, waist: b.waist / t.waist, hips: b.hips / t.hips } };
+}
+function look3D() {
+  const look = Object.assign({ skin: 1, hair: 'short', hairCol: '#5a3a22', beard: 'none', shirt: cssVar('--accent'), shorts: '#3b4252' }, DB.settings.look || {});
+  return Object.assign(look, { skinHex: (SKINS[look.skin] || SKINS[1])[1] });
+}
+// the climber's picture for this moment of the beta, drawn with drawBoard's own camera (null until the 3D model is ready)
+function boardClimber3D() {
+  if (!C3D || !C3D.boardReady()) { climber3d().then(C => C && C.prepareBoard().then(drawBoard)); return null; }
+  const v = kv.view, p = climberPose(kv.t), W = q => v.W(q.x, q.y, q.d), o = v.W(0, 0, 0), sub = (a, b) => a.map((x, i) => x - b[i]);
+  const joints = Object.fromEntries(['lS', 'rS', 'lE', 'rE', 'LH', 'RH', 'lP', 'rP', 'lK', 'rK', 'LF', 'RF', 'head'].map(n => [n, W(p[n])]));
+  joints.up = sub(v.W(0, 1, 0), o); joints.out = sub(v.W(0, 0, 1), o); joints.o = o; joints.floorY = v.floorY;
+  const st = kv.beta.states[Math.min(kv.beta.states.length - 1, Math.round(Math.max(0, kv.t)))]; joints.footOn = [st[2] >= 0, st[3] >= 0];
+  return C3D.drawOnBoard(v, joints, body3D(), look3D());
+}
 function drawCharacter(p) {
+  climber3d().then(C => { if (!C) return; $('#profChar').classList.add('hidden'); $('#profChar3d').classList.remove('hidden'); C.showProfile($('#profChar3d'), body3D(), look3D()); });
+  if (C3D) return;
   const cv = $('#profChar'), { ctx, w, h } = setupCanvas(cv); if (w < 80 || h < 120) return;
   const ink = cssVar('--ink'), muted = cssVar('--muted'), acc = cssVar('--accent'), b = bodyShape(p), H = b.H, S = b.S;
   const k = Math.min((h - 60) / H, (w - 40) / (S * 1.08)), cx = w / 2, gy = h - 34, X = x => cx + x * k, Y = y => gy - y * k;
@@ -4438,7 +4471,7 @@ function init() {
 
 /* ================= update check ================= */
 // GitHub Pages and the browser may serve an old copy for a while. BUILD is set by tools/stamp_build.py before each commit.
-const BUILD = '2ebaabd6c88e';
+const BUILD = '8bc4e5a71693';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
