@@ -5,40 +5,59 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-const MODEL_H = 1.81, MODEL_SPAN = 1.86; // the base character's height and fingertip span, metres
-const SKIN_MEAN = new THREE.Color(0.3875, 0.176, 0.0822); // its texture's average skin colour (linear)
-const TOPS = { none: 0, tank: 1, tee: 2, long: 3 };
-const HAIRS = { short: 'Hair_SimpleParted', long: 'Hair_Long', bun: 'Hair_Long', shaved: 'Hair_Buzzed' };
+// The two base characters: their file and their texture's average skin colour (linear, to recolour the skin)
+const MODELS = { male: { file: 'climber.glb', skin: [0.3875, 0.176, 0.0822] }, female: { file: 'climber_f.glb', skin: [0.4025, 0.1854, 0.0853] } };
+const REF_H = 1.81, REF_SPAN = 1.86; // the male model's height and span: the clothes' cut lines below are measured on it
+// Clothes, cut from where a point sits on the model at rest (metres on the male model, scaled for the other: y up from the
+// floor, x to its left, z to its front, arms out along x). low: where the top ends at the waist; sleeve: where the sleeves end along the arm; loose: how far the
+// cloth stands off the body. The fabric is smoothed so it hides the muscles under it.
+const TOPS = { none: 0, tank: 1, tee: 2, long: 3, hoodie: 4 };
+const TOP_FIT = [null, { low: 0.97, sleeve: 0, loose: 0.008 }, { low: 0.96, sleeve: 0.36, loose: 0.013 }, { low: 0.96, sleeve: 0.70, loose: 0.013 }, { low: 0.90, sleeve: 0.70, loose: 0.024 }];
+const BOTTOM_FIT = { shorts: { hem: 0.64, loose: 0.05, cuff: 0 }, trousers: { hem: 0.12, loose: 0.024, cuff: 1 } };
+const neckLine = (ax, z, top) => 1.505 + (top === 4 ? 0.02 : 0) - 0.022 * THREE.MathUtils.smoothstep(z, -0.02, 0.07) + 0.12 * THREE.MathUtils.smoothstep(ax, 0.07, 0.12); // a crew neck at the base of the neck, lower at the front; a hoodie's is higher
+function clothAt(x, y, z, top, bottom) { // [under the top, under the bottoms] for a point at rest (on the male model's scale)
+  const ax = Math.abs(x), t = TOP_FIT[top], b = BOTTOM_FIT[bottom] || BOTTOM_FIT.shorts;
+  const trunk = !!t && y > t.low && y < neckLine(ax, z, top) && ax < 0.24 && (top !== 1 || !(ax > 0.15 && y > 1.30));
+  const sleeve = !!t && t.sleeve > 0 && y > 1.30 && ax >= 0.15 && ax < t.sleeve;
+  return [trunk || sleeve ? 1 : 0, y > b.hem && y < WAIST && ax < 0.3 ? 1 : 0];
+}
+const HAIRS = { short: ['Hair_SimpleParted'], long: ['Hair_Long'], bun: ['Hair_Buns'], shaved: ['Hair_Buzzed', 'Hair_BuzzedFemale'] };
+const SHOE_TOP = 0.085; // climbing shoes end below the ankle bone
+const WAIST = 1.04; // shorts and trousers come up to the navel
 // body parts by bone, for the thickness of each segment and where the t-shirt and shorts go
 const PART = { upperarm: 'ua', lowerarm: 'fa', thigh: 'th', calf: 'sh', spine_02: 'chest', spine_03: 'chest', spine_01: 'waist', pelvis: 'hips' };
 const partOf = name => PART[name.replace(/_[lr]$/, '')];
 
-let files = null; // the model and idle animation, fetched once
-const fetchFiles = () => files || (files = Promise.all(['climber.glb', 'idle.glb'].map(f => fetch('assets/climber/' + f).then(r => {
+const files = {}; // each character's model and the idle animation, fetched once
+const fetchFiles = kind => files[kind] || (files[kind] = Promise.all([MODELS[kind].file, 'idle.glb'].map(f => fetch('assets/climber/' + f).then(r => {
   if (!r.ok) throw new Error(f + ' ' + r.status); return r.arrayBuffer();
 }))));
 
 // One character: its own copy of the model, so the Profile and the board can each have one.
 class Climber {
-  static async create() {
-    const [model, idle] = await fetchFiles(), loader = new GLTFLoader();
+  static async create(kind = 'male') {
+    kind = MODELS[kind] ? kind : 'male';
+    const [model, idle] = await fetchFiles(kind), loader = new GLTFLoader();
     const [g, a] = await Promise.all([loader.parseAsync(model.slice(0), 'assets/climber/'), loader.parseAsync(idle.slice(0), 'assets/climber/')]);
-    return new Climber(g.scene, a.animations[0]);
+    return new Climber(g.scene, a.animations[0], kind);
   }
-  constructor(scene, idle) {
-    this.root = scene; this.idle = idle;
+  constructor(scene, idle, kind) {
+    this.root = scene; this.idle = idle; this.kind = kind;
     this.bones = {}; scene.traverse(o => { if (o.isBone) this.bones[o.name] = o; });
     this.rest = new Map(Object.values(this.bones).map(b => [b, { p: b.position.clone(), q: b.quaternion.clone(), p0: b.position.clone() }]));
     scene.updateMatrixWorld(true); // each bone's rest orientation, to know where its front and its bend are
     this.restWQ = new Map(Object.values(this.bones).map(b => [b, b.getWorldQuaternion(new THREE.Quaternion())]));
     this.meshes = {}; scene.traverse(o => { if (o.isSkinnedMesh) { this.meshes[o.name] = o; o.frustumCulled = false; } });
-    this.uniforms = { uSkin: { value: new THREE.Color() }, uShirt: { value: new THREE.Color() }, uShorts: { value: new THREE.Color() }, uTop: { value: 2 }, uHem: { value: 0.72 } };
-    this.body = this.meshes.SuperHero_Male || Object.values(this.meshes).find(m => m.material.name === 'MI_Skin');
+    this.body = Object.values(this.meshes).find(m => m.material.name === 'MI_Skin');
+    const box = new THREE.Box3().setFromBufferAttribute(this.body.geometry.attributes.position);
+    this.modelH = box.max.y; this.modelSpan = box.max.x - box.min.x; this.k = [this.modelSpan / REF_SPAN, this.modelH / REF_H];
+    this.uniforms = { uSkin: { value: new THREE.Color() }, uSkinMean: { value: new THREE.Vector3(...MODELS[kind].skin) }, uK: { value: new THREE.Vector2(...this.k) },
+      uShirt: { value: new THREE.Color() }, uShorts: { value: new THREE.Color() }, uTop: { value: 2 }, uTopLow: { value: 0.96 }, uSleeve: { value: 0.36 }, uHem: { value: 0.66 }, uCuff: { value: 0 }, uShoes: { value: 1 } };
     this.prepareBody();
-    for (const name of Object.values(HAIRS).concat('Hair_Beard')) if (this.meshes[name]) this.meshes[name].material = this.meshes[name].material.clone();
+    this.hood = this.makeHood();
+    for (const name of Object.values(HAIRS).flat().concat('Hair_Beard')) if (this.meshes[name]) this.meshes[name].material = this.meshes[name].material.clone();
   }
-  // per vertex: which body part (bone) it belongs to, for its thickness; the clothes are cut in the shader from where the
-  // point sits on the model at rest (T-pose, metres: y up from the floor, x to its left, arms out along x)
+  // per vertex: which body part (bone) it belongs to, for its thickness; and a smoothed copy of the body, for fabric
   prepareBody() {
     const m = this.body, geo = m.geometry, si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight, n = geo.attributes.position.count;
     const parts = m.skeleton.bones.map(b => partOf(b.name)), weights = [];
@@ -48,37 +67,103 @@ class Climber {
       weights.push(w);
     }
     geo.setAttribute('inflate', new THREE.BufferAttribute(new Float32Array(n), 1));
+    geo.setAttribute('cover', new THREE.BufferAttribute(new Float32Array(n), 1));
+    this.smoothBody();
     this.partWeights = weights;
     this.partRadius = this.measureRadii();
     const u = this.uniforms, mat = m.material = m.material.clone();
     mat.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, u);
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float inflate;\nvarying vec3 vRest;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position;\ntransformed += normalize(objectNormal) * inflate;');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uSkin, uShirt, uShorts;\nuniform float uTop, uHem;\nvarying vec3 vRest;')
-        .replace('#include <map_fragment>', `#ifdef USE_MAP
+      // under clothes the body takes its smoothed shape and normals (no muscles through the fabric), then stands off by inflate
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float inflate, cover;\nattribute vec3 smoothDelta, smoothNormal;\nvarying vec3 vRest;')
+        .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvec3 restNormal = normalize(mix(objectNormal, smoothNormal, cover));\nobjectNormal = restNormal;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position;\ntransformed += smoothDelta * cover + restNormal * inflate;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uSkin, uSkinMean, uShirt, uShorts;\nuniform vec2 uK;\nuniform float uTop, uTopLow, uSleeve, uHem, uCuff, uShoes;\nvarying vec3 vRest;')
+        .replace('#include <map_fragment>', `float clothAmt = 0.0, rubber = 0.0;
+#ifdef USE_MAP
   vec4 texel = texture2D(map, vMapUv);
   float lum = dot(texel.rgb, vec3(.299, .587, .114)), sat = max(texel.r, max(texel.g, texel.b)) - min(texel.r, min(texel.g, texel.b));
-  vec3 skin = uSkin * pow(texel.rgb / vec3(${SKIN_MEAN.r}, ${SKIN_MEAN.g}, ${SKIN_MEAN.b}), vec3(0.55));
-  float x = abs(vRest.x), y = vRest.y, e = fwidth(y) * 1.5 + 0.002;
+  vec3 skin = uSkin * pow(texel.rgb / uSkinMean, vec3(0.55));
+  float painted = (1.0 - smoothstep(0.03, 0.06, sat)) * (1.0 - smoothstep(0.09, 0.14, lum)); // the model's painted underwear
+  vec3 P = vec3(vRest.x / uK.x, vRest.y / uK.y, vRest.z / uK.y); // where this point is on the male model, whose lines these are
+  float x = abs(P.x), y = P.y, z = P.z, e = fwidth(y) * 1.5 + 0.002;
   #define CUT(v, edge) smoothstep(edge - e, edge + e, v)
-  // the top: uTop 0 none, 1 tank top, 2 T-shirt, 3 long sleeve. Neckline lower at the front, over the shoulders to the neck
-  float neck = 1.47 - 0.03 * step(0.03, vRest.z) + 0.12 * smoothstep(0.07, 0.12, x);
-  float trunk = CUT(y, 0.97) * (1.0 - CUT(y, neck)) * (1.0 - CUT(x, 0.215));
-  float strap = 1.0 - CUT(x, 0.15) * CUT(y, 1.30); // a tank top leaves the shoulders bare
-  float sleeve = (1.0 - CUT(x, uTop > 2.5 ? 0.70 : 0.36)) * CUT(y, 1.30) * CUT(x, 0.15);
-  float top = step(0.5, uTop) * max(trunk * (uTop < 1.5 ? strap : 1.0), uTop > 1.5 ? sleeve : 0.0);
-  // the bottoms: from the waist down to the hem (mid-thigh shorts or ankle-length trousers); the model's briefs too
-  float briefs = (1.0 - smoothstep(0.03, 0.06, sat)) * (1.0 - smoothstep(0.09, 0.14, lum)) * step(0.8, y) * step(y, 1.1);
-  float bottoms = max(briefs, CUT(y, uHem) * (1.0 - CUT(y, 1.0)) * (1.0 - CUT(x, 0.3)));
-  float cuff = step(uHem, 0.5) * (1.0 - CUT(y, uHem + 0.05));
-  float shoe = 1.0 - CUT(y, 0.12);
-  vec3 col = mix(skin, uShirt * 0.9, top);
-  col = mix(col, uShorts * mix(0.9, 0.7, cuff), bottoms); // trousers end in a darker elastic cuff
-  col = mix(col, mix(vec3(0.03), vec3(0.45, 0.06, 0.04), step(0.035, y) * step(y, 0.06)), shoe); // climbing shoes: black, a red rand
+  #define LINE(v, c, w) (1.0 - smoothstep(w, w + e, abs(v - c)))
+  float knit = fract(sin(dot(floor(vRest * 260.0), vec3(12.9898, 78.233, 45.164))) * 43758.5453); // a fine knit catches the light unevenly
+  // the top (the same cut as clothAt in JS): trunk to the neckline, straps for a tank top, sleeves to uSleeve along the arm
+  float neck = 1.505 + 0.02 * step(3.5, uTop) - 0.022 * smoothstep(-0.02, 0.07, z) + 0.12 * smoothstep(0.07, 0.12, x);
+  float trunk = CUT(y, uTopLow) * (1.0 - CUT(y, neck)) * (1.0 - CUT(x, 0.24));
+  float strap = uTop < 1.5 ? 1.0 - CUT(x, 0.15) * CUT(y, 1.30) : 1.0;
+  float arm = CUT(y, 1.30) * CUT(x, 0.15), sleeve = uSleeve > 0.0 ? (1.0 - CUT(x, uSleeve)) * arm : 0.0;
+  float top = step(0.5, uTop) * max(trunk * strap, sleeve);
+  // finishing: ribbed neckline, stitched hems, shoulder seams; long sleeves and hoodies end in ribbed cuffs
+  float hood = step(3.5, uTop), longSleeve = step(2.5, uTop);
+  float rib = LINE(y, neck - 0.01, 0.01) + longSleeve * CUT(x, uSleeve - 0.05) * arm + hood * (1.0 - CUT(y, uTopLow + 0.05));
+  float stitch = (1.0 - hood) * LINE(y, uTopLow + 0.016, 0.0012) + (1.0 - longSleeve) * (uSleeve > 0.0 ? LINE(x, uSleeve - 0.016, 0.0012) * arm : 0.0) + step(1.5, uTop) * LINE(x, 0.19, 0.0012) * CUT(y, 1.40);
+  // a hoodie: kangaroo pocket and drawstrings
+  float pocket = hood * step(0.04, z) * (1.0 - CUT(x, 0.12)) * CUT(y, 1.0) * (1.0 - CUT(y, 1.14));
+  float pocketEdge = pocket * max(LINE(x, 0.113, 0.0015), LINE(y, 1.133, 0.0015));
+  float cords = hood * step(0.03, z) * LINE(x, 0.035, 0.0025) * CUT(y, neck - 0.14) * (1.0 - CUT(y, neck));
+  vec3 topCol = uShirt * (0.93 + 0.05 * knit) * (1.0 - 0.09 * rib - 0.2 * stitch - 0.08 * pocket - 0.25 * pocketEdge);
+  topCol = mix(topCol, vec3(0.82), cords);
+  // the bottoms: waist to hem (loose shorts with a small side split, or trousers gathered in a cuff); the model's briefs too
+  float briefs = painted * step(0.8, y) * step(y, 1.1), bra = painted * step(1.1, y) * step(y, 1.5);
+  skin = mix(skin, uSkin, briefs); // the painted briefs become skin: the shorts or trousers go over them
+  float hemY = uHem + (1.0 - uCuff) * 0.035 * smoothstep(0.13, 0.17, x);
+  float bottoms = CUT(y, hemY) * (1.0 - CUT(y, ${WAIST})) * (1.0 - CUT(x, 0.3));
+  float band = CUT(y, ${WAIST - 0.035}); // the waistband: the top 3.5 cm
+  float cuff = uCuff * (1.0 - CUT(y, uHem + 0.05));
+  vec3 botCol = uShorts * (0.93 + 0.05 * knit) * (1.0 - 0.1 * band - 0.2 * (1.0 - uCuff) * LINE(y, hemY + 0.016, 0.0012) - 0.16 * cuff);
+  // climbing shoes: a slate upper with an orange strap, black rubber rand, toe and heel
+  float shoe = uShoes * (1.0 - CUT(y, z < -0.02 ? ${SHOE_TOP + 0.012} : ${SHOE_TOP}));
+  float rand = max(1.0 - CUT(y, 0.032), max(step(0.075, z) * (1.0 - CUT(y, 0.07)), step(z, -0.035) * (1.0 - CUT(y, 0.09))));
+  float strapBand = LINE(y, 0.062, 0.009) * step(-0.02, z) * step(z, 0.09);
+  vec3 shoeCol = mix(mix(vec3(0.11, 0.14, 0.19), vec3(0.85, 0.37, 0.16), strapBand), vec3(0.025), rand);
+  vec3 col = mix(skin, vec3(0.05) * (0.9 + 0.2 * knit), bra); // the female character's sports bra, under any top
+  col = mix(col, topCol, top);
+  col = mix(col, botCol, bottoms);
+  col = mix(col, shoeCol, shoe);
+  clothAmt = max(max(top, bottoms), shoe); rubber = shoe * rand;
   diffuseColor.rgb *= col;
-#endif`);
+#endif`)
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, mix(0.95, 0.55, rubber), clothAmt); // matt cotton, satin rubber')
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(mix(normal, nonPerturbedNormal, clothAmt)); // cloth: no muscle detail');
     };
+  }
+  // a hoodie's hood lying on the upper back and its collar round the neck, carried by the chest bone (model at rest, metres)
+  makeHood() {
+    const bone = this.bones.spine_03; if (!bone) return null;
+    const mat = new THREE.MeshStandardMaterial({ roughness: 0.9 }), g = new THREE.Group();
+    const [kx, ky] = this.k; // on the male model's scale, then fitted to this one
+    const hood = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 14), mat); hood.scale.set(0.115 * kx, 0.085 * ky, 0.04 * ky); hood.position.set(0, 1.42 * ky, -0.175 * ky);
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.024, 12, 36), mat); collar.rotation.x = Math.PI / 2; collar.scale.set(1.05 * kx, 1.12 * ky, ky); collar.position.set(0, 1.515 * ky, -0.045 * ky);
+    g.add(hood, collar);
+    bone.updateWorldMatrix(true, false);
+    g.applyMatrix4(bone.matrixWorld.clone().invert()); // from model space into the bone's own space
+    bone.add(g); g.visible = false;
+    return Object.assign(g, { material: mat });
+  }
+  // Taubin smoothing (no shrinking) over the welded mesh: where each point would be, and its normal, if the body were smooth
+  smoothBody() {
+    const geo = this.body.geometry, pos = geo.attributes.position, idx = geo.index, n = pos.count, key = new Map(), weld = new Int32Array(n);
+    for (let i = 0; i < n; i++) { const k = [pos.getX(i), pos.getY(i), pos.getZ(i)].map(v => Math.round(v * 1e4)).join(); if (!key.has(k)) key.set(k, key.size); weld[i] = key.get(k); }
+    const m = key.size, P = new Float32Array(m * 3), nb = Array.from({ length: m }, () => new Set());
+    const at = (i, c) => c === 0 ? pos.getX(i) : c === 1 ? pos.getY(i) : pos.getZ(i); // the positions may be interleaved
+    for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) P[weld[i] * 3 + c] = at(i, c);
+    const tri = idx ? idx.array : Array.from({ length: n }, (_, i) => i);
+    for (let t = 0; t < tri.length; t += 3) { const [a, b, c] = [weld[tri[t]], weld[tri[t + 1]], weld[tri[t + 2]]]; nb[a].add(b).add(c); nb[b].add(a).add(c); nb[c].add(a).add(b); }
+    const lists = nb.map(x => [...x]), tmp = new Float32Array(m * 3);
+    const pass = f => { for (let v = 0; v < m; v++) { const l = lists[v]; if (!l.length) continue; for (let c = 0; c < 3; c++) { let s = 0; for (const u of l) s += P[u * 3 + c]; tmp[v * 3 + c] = P[v * 3 + c] + f * (s / l.length - P[v * 3 + c]); } } P.set(tmp); };
+    for (let k = 0; k < 14; k++) { pass(0.6); pass(-0.63); }
+    const delta = new Float32Array(n * 3); for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) delta[i * 3 + c] = P[weld[i] * 3 + c] - at(i, c);
+    geo.setAttribute('smoothDelta', new THREE.BufferAttribute(delta, 3));
+    const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(Float32Array.from({ length: n * 3 }, (_, i) => P[weld[Math.floor(i / 3)] * 3 + i % 3]), 3));
+    if (idx) sg.setIndex(idx); sg.computeVertexNormals();
+    const N = sg.attributes.normal, wn = new Float32Array(m * 3); // seams share one normal
+    for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) wn[weld[i] * 3 + c] += N.array[i * 3 + c];
+    const out = new Float32Array(n * 3); for (let i = 0; i < n; i++) { const v = new THREE.Vector3(wn[weld[i] * 3], wn[weld[i] * 3 + 1], wn[weld[i] * 3 + 2]).normalize(); out.set([v.x, v.y, v.z], i * 3); }
+    geo.setAttribute('smoothNormal', new THREE.BufferAttribute(out, 3));
+    this.weld = { map: weld, lists };
   }
   // the model's own radius for each part: mean distance of its vertices from the bone axis (rest pose, metres)
   measureRadii() {
@@ -101,35 +186,45 @@ class Climber {
   // body: { h, span (cm), ratio: { ua, fa, th, sh, chest, waist, hips } } ratio = your segment's thickness / a typical one
   shape(body) {
     const h = (body.h || 175) / 100, span = (body.span || body.h || 175) / 100;
-    this.scale = h / MODEL_H;
-    const arm = (span / h) / (MODEL_SPAN / MODEL_H);
+    this.scale = h / this.modelH;
+    const arm = (span / h) / (this.modelSpan / this.modelH);
     for (const s of ['l', 'r']) for (const n of ['lowerarm_', 'hand_']) { const b = this.bones[n + s]; if (b) { const r = this.rest.get(b); r.p.copy(r.p0).multiplyScalar(arm); b.position.copy(r.p); } }
     this.ratio = body.ratio || {}; this.inflate();
   }
-  // each point moves along its normal: your body's thickness, plus how loose the clothes over it are (metres)
+  // each point moves along its normal: your body's thickness, plus how far the clothes over it stand off (metres); cover says
+  // which points take the smoothed (fabric) shape, eased over the welded neighbours so the edges blend
   inflate() {
-    const inf = this.body.geometry.attributes.inflate, pos = this.body.geometry.attributes.position, r = this.partRadius, k = this.ratio || {}, c = this.fit || {};
+    const geo = this.body.geometry, inf = geo.attributes.inflate, cov = geo.attributes.cover, pos = geo.attributes.position, r = this.partRadius, k = this.ratio || {};
+    this.clothes = this.clothes || { top: 0, bottom: 'shorts', shoes: true };
+    const { top, bottom } = this.clothes, t = TOP_FIT[top], b = BOTTOM_FIT[bottom] || BOTTOM_FIT.shorts;
+    const { map, lists } = this.weld, under = new Float32Array(lists.length), loose = new Float32Array(lists.length);
+    for (let i = 0; i < inf.count; i++) {
+      const y = pos.getY(i) / this.k[1], v = map[i], [ct, cb] = clothAt(pos.getX(i) / this.k[0], y, pos.getZ(i) / this.k[1], top, bottom);
+      const shoe = this.clothes.shoes && y < SHOE_TOP + 0.01 ? 1 : 0; // a shoe smooths the toes into one shape
+      under[v] = Math.max(under[v], ct, cb, shoe);
+      if (shoe) loose[v] = Math.max(loose[v], 0.004);
+      loose[v] = Math.max(loose[v], ct * (t ? t.loose : 0), cb * b.loose * (b.cuff && y < b.hem + 0.06 ? 0.3 : bottom === 'shorts' ? 0.35 + 0.65 * (1 - (y - b.hem) / (WAIST - b.hem)) : 1)); // shorts sit at the waist and flare to the hem
+    }
+    for (let pass = 0; pass < 3; pass++) for (const arr of [under, loose]) { const c = arr.slice(); for (let v = 0; v < lists.length; v++) { let s = c[v]; for (const u of lists[v]) s += c[u]; arr[v] = s / (lists[v].length + 1); } }
     for (let i = 0; i < inf.count; i++) {
       let d = 0; for (const [pt, wt] of Object.entries(this.partWeights[i])) d += wt * (r[pt] || 0) * ((k[pt] || 1) - 1);
-      const x = Math.abs(pos.getX(i)), y = pos.getY(i);
-      if (c.top && y > 0.97 && y < 1.5 && (x < 0.2 || (y > 1.3 && x < c.sleeve))) d += c.top * (x < 0.2 ? 1 : 0.7); // the top hangs a little off the chest and arms
-      if (y > c.hem && y < 1.0 && x < 0.3) d += c.legs * (y < c.hem + 0.05 && c.cuff ? 0.35 : 1); // shorts, or wide trousers gathered in a cuff at the ankle
-      inf.array[i] = d;
+      inf.array[i] = d + loose[map[i]]; cov.array[i] = Math.min(1, under[map[i]] * 1.5);
     }
-    inf.needsUpdate = true;
+    inf.needsUpdate = true; cov.needsUpdate = true;
   }
   look(look) {
     const u = this.uniforms, c = new THREE.Color();
     u.uSkin.value.set(look.skinHex); u.uShirt.value.set(look.shirt); u.uShorts.value.set(look.shorts);
-    u.uTop.value = TOPS[look.top] ?? 2; u.uHem.value = look.bottom === 'trousers' ? 0.12 : 0.72;
-    const top = u.uTop.value, trousers = look.bottom === 'trousers';
-    const fit = { top: [0, 0.006, 0.009, 0.009][top], sleeve: top === 3 ? 0.7 : 0.36, hem: u.uHem.value, legs: trousers ? 0.016 : 0.01, cuff: trousers };
-    if (JSON.stringify(fit) !== JSON.stringify(this.fit)) { this.fit = fit; this.inflate(); }
-    for (const [key, name] of Object.entries(HAIRS)) if (this.meshes[name]) this.meshes[name].visible = false;
-    const hair = this.meshes[HAIRS[look.hair] || HAIRS.short], beard = this.meshes.Hair_Beard;
+    const top = TOPS[look.top] ?? 2, bottom = BOTTOM_FIT[look.bottom] ? look.bottom : 'shorts', t = TOP_FIT[top], bf = BOTTOM_FIT[bottom];
+    const shoes = look.feet !== 'bare';
+    u.uTop.value = top; u.uTopLow.value = t ? t.low : 2; u.uSleeve.value = t ? t.sleeve : 0; u.uHem.value = bf.hem; u.uCuff.value = bf.cuff; u.uShoes.value = shoes ? 1 : 0;
+    if (!this.clothes || this.clothes.top !== top || this.clothes.bottom !== bottom || this.clothes.shoes !== shoes) { this.clothes = { top, bottom, shoes }; this.inflate(); }
+    if (this.hood) { this.hood.visible = top === 4; this.hood.material.color.copy(u.uShirt.value).multiplyScalar(0.85); }
+    for (const names of Object.values(HAIRS)) for (const name of names) if (this.meshes[name]) this.meshes[name].visible = false;
+    const hair = (HAIRS[look.hair] || HAIRS.short).map(n => this.meshes[n]).find(Boolean), beard = this.meshes.Hair_Beard;
     for (const m of [hair, beard]) if (m) m.material.color.copy(c.set(look.hairCol)).multiplyScalar(1 / 0.28); // the strands' texture is grey: tint it
     if (hair) hair.visible = true;
-    if (beard) { beard.visible = look.beard !== 'none'; beard.material.transparent = look.beard === 'stubble'; beard.material.opacity = look.beard === 'stubble' ? 0.45 : 1; }
+    if (beard) { beard.visible = look.beard !== 'none' && this.kind === 'male'; beard.material.transparent = look.beard === 'stubble'; beard.material.opacity = look.beard === 'stubble' ? 0.45 : 1; }
   }
   resetPose() { for (const [b, r] of this.rest) { b.position.copy(r.p); b.quaternion.copy(r.q); } }
   // close the fingers round a hold: each finger joint bends towards the palm (palms face down in the model's T-pose)
@@ -260,48 +355,62 @@ class Stage {
   render() { this.renderer.render(this.scene, this.camera); }
 }
 
-let profile = null, board = null;
-const ready = (async () => { const c = document.createElement('canvas'); if (!c.getContext('webgl2') && !c.getContext('webgl')) throw new Error('no WebGL'); await fetchFiles(); })();
+let profile = null;
+const ready = (async () => { const c = document.createElement('canvas'); if (!c.getContext('webgl2') && !c.getContext('webgl')) throw new Error('no WebGL'); })();
 
 // The Profile character: standing in its idle animation, turning slowly; drag to turn it yourself.
-let profileMaking = null;
-async function showProfile(canvas, body, look) {
-  if (!profileMaking) profileMaking = Climber.create().then(c => {
-    const st = new Stage(canvas); st.view.add(c.root);
-    c.idle.tracks = c.idle.tracks.filter(t => !t.name.endsWith('.position') || /^(root|pelvis)\./.test(t.name)); // keep your arm span
-    const mixer = new THREE.AnimationMixer(c.root); mixer.clipAction(c.idle).play();
-    profile = { canvas, st, c, mixer, yaw: 0.5, drag: null, last: performance.now() };
-    canvas.addEventListener('pointerdown', e => { profile.drag = e.clientX; canvas.setPointerCapture(e.pointerId); });
-    canvas.addEventListener('pointermove', e => { if (profile.drag == null) return; profile.yaw += (e.clientX - profile.drag) * 0.01; profile.drag = e.clientX; });
-    canvas.addEventListener('pointerup', () => { profile.drag = null; });
-    const loop = now => {
-      if (!canvas.isConnected) return;
-      requestAnimationFrame(loop);
-      if (!canvas.offsetParent) { profile.last = now; return; } // hidden view: nothing to draw
-      const dt = Math.min(0.1, (now - profile.last) / 1000); profile.last = now;
-      if (profile.drag == null) profile.yaw += dt * 0.25;
-      profile.mixer.update(dt); profile.c.root.rotation.y = profile.yaw;
-      const sz = profile.st.size(); if (!sz) return;
-      const h = profile.c.scale * MODEL_H, cam = profile.st.camera; cam.aspect = sz[0] / sz[1];
-      cam.fov = 30; cam.position.set(0, h * 0.55, h * 2.1); cam.lookAt(0, h * 0.5, 0); cam.updateProjectionMatrix();
-      profile.st.render();
-    };
+// The Profile character: standing in its idle animation, turning slowly; drag to turn it. Choosing the other character
+// swaps the model in the same scene.
+function profileStage(canvas) {
+  const pr = { canvas, st: new Stage(canvas), c: null, kind: null, making: null, yaw: 0.5, drag: null, last: performance.now() };
+  canvas.addEventListener('pointerdown', e => { pr.drag = e.clientX; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointermove', e => { if (pr.drag == null) return; pr.yaw += (e.clientX - pr.drag) * 0.01; pr.drag = e.clientX; });
+  canvas.addEventListener('pointerup', () => { pr.drag = null; });
+  const loop = now => {
+    if (!canvas.isConnected) return;
     requestAnimationFrame(loop);
-  });
-  await profileMaking;
-  profile.c.shape(body); profile.c.root.scale.setScalar(profile.c.scale); profile.c.look(look);
+    const dt = Math.min(0.1, (now - pr.last) / 1000); pr.last = now;
+    if (!canvas.offsetParent || !pr.c) return; // hidden view, or the model still loading: nothing to draw
+    if (pr.drag == null) pr.yaw += dt * 0.25;
+    pr.mixer.update(dt); pr.c.root.rotation.y = pr.yaw;
+    const sz = pr.st.size(); if (!sz) return;
+    const h = pr.c.scale * pr.c.modelH, cam = pr.st.camera; cam.aspect = sz[0] / sz[1];
+    cam.fov = 30; cam.position.set(0, h * 0.55, h * 2.1); cam.lookAt(0, h * 0.5, 0); cam.updateProjectionMatrix();
+    pr.st.render();
+  };
+  requestAnimationFrame(loop);
+  return pr;
+}
+async function showProfile(canvas, body, look) {
+  const kind = MODELS[look.body] ? look.body : 'male';
+  if (!profile || profile.canvas !== canvas) profile = profileStage(canvas);
+  const pr = profile;
+  if (pr.kind !== kind) {
+    pr.kind = kind;
+    pr.making = Climber.create(kind).then(c => {
+      if (pr.kind !== kind) return; // another character was chosen meanwhile
+      c.idle.tracks = c.idle.tracks.filter(t => !t.name.endsWith('.position') || /^(root|pelvis)\./.test(t.name)); // keep your arm span
+      if (pr.c) pr.st.view.remove(pr.c.root);
+      pr.c = c; pr.mixer = new THREE.AnimationMixer(c.root); pr.mixer.clipAction(c.idle).play(); pr.st.view.add(c.root);
+    });
+  }
+  await pr.making;
+  if (!pr.c || pr.kind !== kind) return;
+  pr.c.shape(body); pr.c.root.scale.setScalar(pr.c.scale); pr.c.look(look);
 }
 
 // The climber on the board, drawn off screen and copied onto the board canvas (so recordings include it). v is drawBoard's
 // view: { w, h, yaw, pitch, k, D }; the joints are already in its world coordinates (inches), so the model lines up with the
-// holds drawn underneath.
-let boardMaking = null;
-function prepareBoard() {
-  return boardMaking || (boardMaking = Climber.create().then(c => { const canvas = document.createElement('canvas'), st = new Stage(canvas); st.view.add(c.root); board = { canvas, st, c }; }));
+// holds drawn underneath. One off-screen stage per character, made on first use.
+const boards = {}, boardMaking = {};
+const kindOf = look => MODELS[look && look.body] ? look.body : 'male';
+function prepareBoard(look) {
+  const kind = kindOf(look);
+  return boardMaking[kind] || (boardMaking[kind] = Climber.create(kind).then(c => { const canvas = document.createElement('canvas'), st = new Stage(canvas); st.view.add(c.root); boards[kind] = { canvas, st, c }; }));
 }
 function drawOnBoard(v, joints, body, look) {
-  if (!board) return null;
-  const { st, c, canvas } = board;
+  const b = boards[kindOf(look)]; if (!b) return null;
+  const { st, c, canvas } = b;
   st.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); st.renderer.setSize(v.w, v.h, false);
   c.shape(body); c.look(look);
   c.pose(Object.fromEntries(Object.entries(joints).map(([k, p]) => [k, Array.isArray(p) && p.length === 3 ? new THREE.Vector3(p[0], p[1], p[2]) : p])));
@@ -313,5 +422,5 @@ function drawOnBoard(v, joints, body, look) {
   return canvas;
 }
 
-window.Climber3D = { ready, showProfile, prepareBoard, boardReady: () => !!board, drawOnBoard };
+window.Climber3D = { ready, prefetch: look => fetchFiles(kindOf(look)), showProfile, prepareBoard, boardReady: look => !!boards[kindOf(look)], drawOnBoard };
 window.dispatchEvent(new Event('climber3d'));
