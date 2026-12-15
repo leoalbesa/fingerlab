@@ -8,7 +8,7 @@ const CLIMBER_3D_PUBLIC = false;
 // Before the app shows, check it is the latest version: GitHub Pages and the browser can hand out an old copy for a few
 // minutes. build.txt holds the newest BUILD (tools/stamp_build.py writes both). If it differs, reload at once; with a slow
 // or no connection, show this copy after 0.8 s (the "New version available" bar still appears later).
-const BUILD = '4ce7f187a16f';
+const BUILD = 'abf4c81b62ae';
 (function () {
   if (!/^https?:/.test(location.protocol) || sessionStorage.getItem('fl-reloaded') === BUILD) return;
   const de = document.documentElement, show = () => { de.style.visibility = ''; }, ctl = new AbortController();
@@ -685,8 +685,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="translations.js?v=4ce7f187a16f"></script>
-<script src="i18n.js?v=4ce7f187a16f"></script>
+<script src="translations.js?v=abf4c81b62ae"></script>
+<script src="i18n.js?v=abf4c81b62ae"></script>
 <script>
 /* ================= helpers ================= */
 const $ = s => document.querySelector(s);
@@ -2895,7 +2895,7 @@ function drawBoard() {
   ctx.strokeStyle = ink; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(vx, vy); ctx.lineTo(bx, by); ctx.lineTo(tx, ty); ctx.stroke();
   ctx.fillStyle = ink; ctx.font = '600 13px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(kv.angle + '°', Math.max(tx, vx) + 6, (ty + vy) / 2);
   // the climber last: in front of the holds and the angle mark
-  if (kv.beta && kv.beta.states) { if (C3D_FAILED || !CLIMBER_3D_PUBLIC) drawClimber(ctx, P, k, kv.t); else { const c3 = boardClimber3D(); if (c3) ctx.drawImage(c3, 0, 0, w, h); } }
+  if (CLIMBER_3D_PUBLIC && kv.beta && kv.beta.states) { if (C3D_FAILED) drawClimber(ctx, P, k, kv.t); else { const c3 = boardClimber3D(); if (c3) ctx.drawImage(c3, 0, 0, w, h); } }
   ctx.font = '12px system-ui, sans-serif'; let lx = 8;
   Object.values(ROLE).forEach(([col, label]) => { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(lx + 5, h - 12, 5, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = muted; ctx.fillText(label, lx + 14, h - 12); lx += 24 + ctx.measureText(label).width; });
   ctx.textAlign = 'right'; ctx.fillText(`${kv.i + 1} / ${kv.list.length}`, w - 8, h - 12);
@@ -4165,6 +4165,7 @@ function boardClimber3D() {
   return C3D.drawOnBoard(v, joints, body3D(), look);
 }
 function drawCharacter(p) {
+  if (!CLIMBER_3D_PUBLIC) return; // the climber is hidden until it is finished (see CLIMBER_3D_PUBLIC)
   // the 3D character's canvas shows at once (empty while it loads); the 2D drawing only on a device without 3D
   const use3D = CLIMBER_3D_PUBLIC && !C3D_FAILED;
   $('#profChar').classList.toggle('hidden', use3D); $('#profChar3d').classList.toggle('hidden', !use3D);
@@ -4228,7 +4229,10 @@ function drawCharacter(p) {
 }
 function initProfile() {
   const sc = DB.settings.scan || {}, look = DB.settings.look || {};
-  if (!CLIMBER_3D_PUBLIC) $('#profLook').classList.add('hidden'); // the look options wait for the finished 3D climber
+  if (!CLIMBER_3D_PUBLIC) { // the climber and its options wait for the finished 3D climber
+    ['#profChar', '#profChar3d', '#profLook'].forEach(id => $(id).classList.add('hidden'));
+    $('#profChar').previousElementSibling.classList.add('hidden'); // its heading, "Your climber"
+  }
   $$('#profLook [data-look]').forEach(el => { // a colour picked before the palette existed stays as its own option
     const v = look[el.dataset.look]; if (v == null) return;
     if (el.tagName === 'SELECT' && ![...el.options].some(o => o.value === String(v))) el.add(new Option('Custom', v));
