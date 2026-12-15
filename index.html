@@ -8,7 +8,7 @@ const CLIMBER_3D_PUBLIC = false;
 // Before the app shows, check it is the latest version: GitHub Pages and the browser can hand out an old copy for a few
 // minutes. build.txt holds the newest BUILD (tools/stamp_build.py writes both). If it differs, reload at once; with a slow
 // or no connection, show this copy after 0.8 s (the "New version available" bar still appears later).
-const BUILD = 'abf4c81b62ae';
+const BUILD = '212becaa0d2b';
 (function () {
   if (!/^https?:/.test(location.protocol) || sessionStorage.getItem('fl-reloaded') === BUILD) return;
   const de = document.documentElement, show = () => { de.style.visibility = ''; }, ctl = new AbortController();
@@ -439,7 +439,7 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
       <div class="note">Drag to turn the board, scroll or pinch to zoom, double-click to reset.</div>
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:6px"><b>Beta for your body</b><button class="small" id="kPlay">▶ Play beta</button></div>
       <div class="loads" id="kLoad"></div>
-      <div class="note">Load on each hand and foot: bodyweight balanced around your centre of mass (black dot) in a static position, shared in the least-effort way, feet before hands. The % is of what that hand holds on that hold type (your Tindeq max).</div>
+      <div class="note" id="kLoadNote">Load on each hand and foot: bodyweight balanced around your centre of mass (black dot) in a static position, shared in the least-effort way, feet before hands. The % is of what that hand holds on that hold type (your Tindeq max).</div>
       <div id="kBeta"></div>
       <div class="note">The beta is worked out from your height, arm span, bodyweight and Tindeq max pulls (Profile), the hold positions and types, and the angle: the sequence with the least load on your hands for what each hand can hold there, the best holds and the fewest moves. It is a model, not the setter's beta.</div>
       <label>Style: tag the 1 to 3 things the climb really demands</label>
@@ -685,8 +685,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="translations.js?v=abf4c81b62ae"></script>
-<script src="i18n.js?v=abf4c81b62ae"></script>
+<script src="translations.js?v=212becaa0d2b"></script>
+<script src="i18n.js?v=212becaa0d2b"></script>
 <script>
 /* ================= helpers ================= */
 const $ = s => document.querySelector(s);
@@ -2902,10 +2902,34 @@ function drawBoard() {
 }
 // your own photo of the board as its surface (kept on this device only): each small triangle of the board
 // is mapped to the photo through the photo's homography (board inches -> photo pixels)
+// the LEDs that happened to be lit in the photo (bright, strongly coloured, not the wood's orange) are dimmed, so only
+// the climb you select is lit on top of it
+function dimLeds(d) {
+  const px = d.data;
+  for (let i = 0; i < px.length; i += 4) {
+    const r = px[i] / 255, g = px[i + 1] / 255, b = px[i + 2] / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), c = mx - mn;
+    if (mx < 0.5 || c / mx < 0.6) continue;
+    let h = mx === r ? 60 * (((g - b) / c) % 6) : mx === g ? 60 * ((b - r) / c + 2) : 60 * ((r - g) / c + 4);
+    if (h < 0) h += 360;
+    if (h < 55 || h > 345) continue; // the wood and the warm grey of the holds stay
+    const grey = 0.3 * r + 0.59 * g + 0.11 * b; // to a dim grey, like a hold in the dark
+    px[i] = px[i + 1] = px[i + 2] = Math.round(grey * 0.45 * 255);
+  }
+  return d;
+}
 function photoImage() {
   const src = DB.boardPhoto && DB.boardPhoto.image; if (!src) return null;
-  if (kv.imgSrc !== src) { kv.imgSrc = src; kv.img = new Image(); kv.img.onload = () => drawBoard(); kv.img.src = src; }
-  return kv.img.complete && kv.img.naturalWidth ? kv.img : null;
+  if (kv.imgSrc !== src) {
+    kv.imgSrc = src; kv.img = new Image();
+    kv.img.onload = () => { // one dimmed copy per photo, at most 1600 px wide
+      const sc = Math.min(1, 1600 / kv.img.naturalWidth), cv = document.createElement('canvas');
+      cv.width = Math.round(kv.img.naturalWidth * sc); cv.height = Math.round(kv.img.naturalHeight * sc);
+      const cx = cv.getContext('2d'); cx.drawImage(kv.img, 0, 0, cv.width, cv.height);
+      cx.putImageData(dimLeds(cx.getImageData(0, 0, cv.width, cv.height)), 0, 0); kv.imgDim = cv; drawBoard();
+    };
+    kv.img.src = src;
+  }
+  return kv.imgDim || null;
 }
 function drawPhoto(ctx, P, img, ph) {
   const [ax0, ay0, ax1, ay1] = ph.area, m = ph.H, NX = 16, NY = 12;
@@ -3174,7 +3198,7 @@ function renderBeta() {
   if (b.error) { el.innerHTML = `<p class="muted">${b.error}.</p>`; return; }
   const LIMB = { LH: 'Left hand', RH: 'Right hand', LF: 'Left foot', RF: 'Right foot' }, TYPE = Object.fromEntries(HOLD_TYPES);
   // the busier hand after each step, as kg and % of what that hand can hold there
-  const handLoad = i => { const l = b.loads[i], k = l[0].kg / b.caps[i][0] >= l[1].kg / b.caps[i][1] ? 0 : 1; return ` · ${k ? 'R' : 'L'} ${fmt(l[k].kg, 0)} kg (${fmt(100 * l[k].kg / b.caps[i][k], 0)}%)`; };
+  const handLoad = i => { if (!CLIMBER_3D_PUBLIC) return ''; const l = b.loads[i], k = l[0].kg / b.caps[i][0] >= l[1].kg / b.caps[i][1] ? 0 : 1; return ` · ${k ? 'R' : 'L'} ${fmt(l[k].kg, 0)} kg (${fmt(100 * l[k].kg / b.caps[i][k], 0)}%)`; };
   const s0 = b.states[0], ft = s0.slice(2).filter(f => f >= 0).length;
   el.innerHTML = (b.relaxed ? '<p class="muted">Only with very long throws for your size.</p>' : '') + `<ol class="beta"><li data-step="0">Start: ${s0[0] === s0[1] ? 'hands matched on the start hold' : 'hands on the start holds'} · ${ft === 2 ? 'both feet on' : ft === 1 ? 'one foot on' : 'feet off'}${handLoad(0)}</li>` + b.moves.map((m, i) => {
     const p = b.holds[m.to], prev = b.holds[b.states[i][{ LH: 0, RH: 1, LF: 2, RF: 3 }[m.limb]]];
@@ -3274,6 +3298,7 @@ function drawClimber(ctx, P, k, t) {
 // the load on each limb at the current stance, as bars under the board (not on top of the holds)
 function renderLoads() {
   const b = kv.beta, el = $('#kLoad');
+  if (!CLIMBER_3D_PUBLIC) { el.innerHTML = ''; return; } // the loads belong to the climber, hidden with it
   if (!b || !b.states) { el.innerHTML = ''; return; }
   const s = Math.round(kv.t), l = b.loads[s], NAMES = ['Left hand', 'Right hand', 'Left foot', 'Right foot'];
   el.innerHTML = NAMES.map((n, i) => {
@@ -3296,6 +3321,7 @@ function playBeta() {
 }
 function markStep() { const s = Math.round(kv.t); $('#kBeta').querySelectorAll('[data-step]').forEach(li => li.classList.toggle('on', +li.dataset.step === s)); }
 function initBoard() {
+  if (!CLIMBER_3D_PUBLIC) ['#kPlay', '#kLoadNote'].forEach(id => $(id).classList.add('hidden')); // the beta's loads and play wait for the climber
   IDB.get('kilter-catalog').then(c => { if (c) { kv.catalog = c; if (!$('#view-skills').classList.contains('hidden')) refreshBoard(); } }).catch(() => {});
   const found = new Map();
   $('#kSearch').addEventListener('input', e => {
