@@ -160,6 +160,10 @@ def flow_both_at_once_and_edit(app):
     page.evaluate("() => { switchView('history'); showSession(DB.sessions[0], 'detail'); }")
     page.select_option('#detailHand', 'L')
     check(page.evaluate('() => DB.sessions[0].hand') == 'L', 'also from History')
+    page.fill('#detailNotes', 'stopped at set 4, tired'); page.dispatch_event('#detailNotes', 'change'); page.wait_for_timeout(500)
+    page.reload(); page.wait_for_timeout(900)
+    page.evaluate("() => { switchView('history'); showSession(DB.sessions[0], 'detail'); }")
+    check(page.input_value('#detailNotes') == 'stopped at set 4, tired', 'notes added to a finished session are kept after reload')
     page.evaluate("() => { DB.settings.heightCm = 187; DB.settings.spanCm = 190; DB.settings.scan = { muscle: 47, fatPct: 5.4 }; switchView('profile'); }")
     page.wait_for_timeout(300)
     check('190' in page.evaluate("() => $('#profStats').innerText"), 'profile shows the body numbers')
@@ -322,6 +326,26 @@ def flow_warmup_resume(app):
     page.close()
 
 
+def flow_push_goal(app):
+    print('flow: push goal (road, push-ups only, paused)')
+    page = app.open(empty({'bw': 80}))
+    page.evaluate("() => { DB.mstate = { rung: 2, ex: {}, swap: {} }; DB.settings.restDays = []; DB.settings.restHist = [{ from: '2000-01-01', days: [] }]; switchView('train'); renderMissions(true); }")
+    days = "Array.from({ length: 21 }, (_, i) => addDays(todayStr(), i))"
+    check(page.evaluate("() => %s.some(d => ['pike', 'epike', 'walls'].includes(missionFor(d).ex))" % days), 'on the road, pike work comes up')
+    page.select_option('#missionTrain [data-pushgoal]', 'pushup'); page.wait_for_timeout(200)
+    check(page.evaluate("() => DB.settings.pushGoal === 'pushup' && !%s.some(d => ['pike', 'epike', 'hshold', 'hsneg', 'hspu', 'walls'].includes(missionFor(d).ex))" % days), 'push-ups only: nothing overhead for 3 weeks')
+    page.evaluate("() => { switchView('settings'); }"); page.select_option('#pushGoalSet [data-pushgoal]', 'paused'); page.evaluate("() => switchView('train')"); page.wait_for_timeout(200)
+    check(page.evaluate("() => missionFor(todayStr()).paused === true && /paused/i.test($('#missionTrain').innerText)"), 'paused: no push mission today, the card says so')
+    check(page.evaluate("() => !questList(gameState()).some(q => /mission/i.test(q.name))"), 'paused: no mission in the quests')
+    page.evaluate("() => { DB.weights = [{ date: todayStr(), kg: 80 }]; }")
+    check(page.evaluate("() => perfectDays().includes(todayStr())"), 'paused: a weigh-in alone keeps the perfect day')
+    check(page.evaluate("() => DB.mstate.rung") == 2, 'the road keeps its place')
+    page.evaluate("() => { switchView('settings'); }"); page.select_option('#pushGoalSet [data-pushgoal]', 'hspu'); page.evaluate("() => switchView('train')"); page.wait_for_timeout(200)
+    check(page.evaluate("() => !missionFor(todayStr()).paused && !DB.settings.pushPausedFrom"), 'back on the road')
+    no_errors(page, 'push goal')
+    page.close()
+
+
 def main():
     update = '--update' in sys.argv
     with App() as app:
@@ -336,6 +360,7 @@ def main():
         flow_forms(app)
         flow_kilter_import(app)
         flow_warmup_resume(app)
+        flow_push_goal(app)
     print(f'\n{"ALL PASSED" if not failures else str(len(failures)) + " FAILED"}')
     sys.exit(1 if failures else 0)
 

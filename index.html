@@ -8,7 +8,7 @@ const CLIMBER_3D_PUBLIC = false;
 // Before the app shows, check it is the latest version: GitHub Pages and the browser can hand out an old copy for a few
 // minutes. build.txt holds the newest BUILD (tools/stamp_build.py writes both). If it differs, reload at once; with a slow
 // or no connection, show this copy after 0.8 s (the "New version available" bar still appears later).
-const BUILD = '212becaa0d2b';
+const BUILD = 'bb45a3af470f';
 (function () {
   if (!/^https?:/.test(location.protocol) || sessionStorage.getItem('fl-reloaded') === BUILD) return;
   const de = document.documentElement, show = () => { de.style.visibility = ''; }, ctl = new AbortController();
@@ -101,7 +101,7 @@ canvas{width:100%;display:block}
 .seg button.active{background:var(--accent);border-color:var(--accent);color:#fff}
 .params{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;margin:10px 0}
 label{display:block;font-size:12px;color:var(--muted)}
-input,select{font:inherit;width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink);margin-top:3px}
+input,select,textarea{font:inherit;width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink);margin-top:3px}
 .row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:8px 0}
 @media (max-width:480px){.row{grid-template-columns:1fr 1fr}}
 .phase{border-radius:12px;padding:12px 14px;margin-bottom:12px;color:#fff;display:flex;justify-content:space-between;align-items:center;gap:10px}
@@ -207,7 +207,7 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 .mission.done .mhead small{color:var(--work)}
 .mhead b{display:block;font-size:17px;margin:1px 0 2px}.mhead span{font-size:13px;color:var(--muted)}
 .msets{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px;max-width:420px}
-.ladder{margin-top:10px;font-size:12px}.ladder small{color:var(--muted);display:block}
+.ladder{margin-top:10px;font-size:12px}.ladder small{color:var(--muted);display:block}.pgoal{display:flex;align-items:center;gap:8px;margin-bottom:6px}.pgoal select{width:auto;margin:0}
 .ladder div{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:4px 0}
 .rung{padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--muted)}
 .rung.past{background:color-mix(in srgb,var(--work) 15%,var(--card));color:var(--work);border-color:color-mix(in srgb,var(--work) 40%,var(--line))}
@@ -338,6 +338,7 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
       <div id="resultRec"></div>
       <div class="stats" id="resultStats"></div>
       <div id="resultPain"></div>
+      <label class="section">Notes<textarea id="resultNotes" class="sessNotes" rows="2" placeholder="e.g. stopped at set 4: tired after the max pull test"></textarea></label>
       <canvas id="resultChart"></canvas>
       <div class="tablewrap section" id="resultReps"></div>
     </div>
@@ -361,6 +362,7 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
       <div id="detailRec"></div>
       <div class="stats" id="detailStats"></div>
       <div id="detailPain"></div>
+      <label class="section">Notes<textarea id="detailNotes" class="sessNotes" rows="2" placeholder="e.g. stopped at set 4: tired after the max pull test"></textarea></label>
       <canvas id="detailChart"></canvas>
       <div class="tablewrap section" id="detailReps"></div>
     </div>
@@ -585,6 +587,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
       <div class="modlist" id="modList"></div>
       <label style="margin-top:8px">Rest days for the daily mission</label><div id="restSet"></div>
       <div class="note">On a rest day you can still ask for a mission.</div>
+      <label style="margin-top:8px">Push goal</label><div id="pushGoalSet"></div>
+      <div class="note">Paused or push-ups only, e.g. while a shoulder recovers. The handstand road keeps your place.</div>
       <label style="margin-top:8px">Equipment you have at home</label><div class="modlist" id="eqSet"></div>
       <div class="note">With equipment, the daily mission also rotates shoulder (external rotators) and forearm (extensors) days. Without it, missions are push-ups and the handstand road.</div>
       <div class="note">Turn sections on or off at any time. Hidden sections keep their data.</div>
@@ -685,8 +689,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="translations.js?v=212becaa0d2b"></script>
-<script src="i18n.js?v=212becaa0d2b"></script>
+<script src="translations.js?v=bb45a3af470f"></script>
+<script src="i18n.js?v=bb45a3af470f"></script>
 <script>
 /* ================= helpers ================= */
 const $ = s => document.querySelector(s);
@@ -1892,7 +1896,7 @@ function showSession(s, where, quiet) {
     $('#resultReps').innerHTML = repsTable(s);
     const ri = resumeInfo(s);
     $('#resultRec').innerHTML = ri ? `<div class="rec"><b>Warm-up stopped</b> (${ri.label}). <button class="small primary" data-continue-wu="${s.id}">▶ Continue warm-up</button></div>` : s.rehabMax ? rehabMaxResultHTML(s) : s.type === 'warmup' ? `<div class="rec"><b>Warm-up done ✓</b> Start your test now while you are warm. <button class="small primary" data-gotest="max">Set up Max pull</button></div>` : recHTML(s);
-    $('#resultPain').innerHTML = painHTML(s);
+    $('#resultPain').innerHTML = painHTML(s); $('#resultNotes').value = s.notes || '';
     $('#savedMsg').textContent = storageOK ? 'Saved ✓' : 'Not saved (storage off) – export a backup';
     requestAnimationFrame(() => drawTrace($('#resultChart'), s));
     if (!quiet) $('#resultCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1900,7 +1904,7 @@ function showSession(s, where, quiet) {
     detailId = s.id; $('#detailHand').value = s.hand;
     $('#detailCard').classList.remove('hidden');
     $('#detailTitle').textContent = titleOf(s);
-    $('#detailStats').innerHTML = sessionStats(s) + (s.notes ? statHTML('Notes', '<span style="font-size:14px;font-weight:500">' + esc(s.notes) + '</span>', '') : '');
+    $('#detailStats').innerHTML = sessionStats(s); $('#detailNotes').value = s.notes || ''; // notes stay editable after the session
     $('#detailReps').innerHTML = repsTable(s);
     $('#detailRec').innerHTML = recHTML(s);
     $('#detailPain').innerHTML = painHTML(s);
@@ -3544,6 +3548,21 @@ function refreshAreas() {
 }
 const areaOf = k => (EXERCISES[k] && EXERCISES[k].area) || 'push';
 const UNLOCK = { pushup: 15, pike: 10, epike: 10, hshold: 30, hsneg: 5 };
+// The push goal: the road to wall handstand push-ups, push-ups only (nothing overhead) or paused, e.g. while a shoulder
+// recovers. The road keeps its place when you switch, and days are paused only from the day you paused them.
+const PUSH_GOALS = [['hspu', 'Road to wall handstand push-ups'], ['pushup', 'Push-ups only (nothing overhead)'], ['paused', 'Paused']];
+const OVERHEAD = new Set(['pike', 'epike', 'hshold', 'hsneg', 'hspu', 'walls']);
+const pushGoal = () => DB.settings.pushGoal || 'hspu';
+const pushPausedOn = ds => pushGoal() === 'paused' && ds >= (DB.settings.pushPausedFrom || '');
+function setPushGoal(v) {
+  if (!PUSH_GOALS.some(g => g[0] === v) || v === pushGoal()) return;
+  DB.settings.pushGoal = v; if (v === 'paused') DB.settings.pushPausedFrom = todayStr(); else delete DB.settings.pushPausedFrom;
+  const m = mState(), ds = todayStr(); if (m.swap[ds] && !missionDone(ds)) delete m.swap[ds]; // today's mission follows the new goal
+  save(); renderMissions(true); renderPushGoalSet(); scheduleGame(); // quests and streak follow the goal
+  toast(v === 'paused' ? 'Push missions paused. Your streak is safe on paused days.' : v === 'pushup' ? 'Push-ups only: no overhead work until you switch back.' : 'Back on the road to wall handstand push-ups.');
+}
+const pushGoalSelect = () => `<select class="small" data-pushgoal aria-label="Push goal">${PUSH_GOALS.map(([k, l]) => `<option value="${k}"${k === pushGoal() ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+function renderPushGoalSet() { const el = $('#pushGoalSet'); if (el) el.innerHTML = pushGoalSelect(); }
 function mState() { DB.mstate = DB.mstate || { rung: 0, ex: {}, swap: {} }; DB.mstate.ex = DB.mstate.ex || {}; DB.mstate.swap = DB.mstate.swap || {}; return DB.mstate; }
 function exTarget(k) { const m = mState(); return m.ex[k] && m.ex[k].target ? m.ex[k].target : EXERCISES[k].start; }
 const restDays = () => Array.isArray(DB.settings.restDays) ? DB.settings.restDays : [0]; // 0 = Sunday … 6 = Saturday
@@ -3588,23 +3607,28 @@ function nextPushTest() { let d = todayStr(); for (let i = 1; i <= 30; i++) { d 
 function missionFor(ds) {
   refreshAreas();
   if (isRecoveryDay(ds)) return { recovery: true };
-  const m = mState(), n = dayNum(ds), core = LADDER[m.rung];
+  const m = mState(), n = dayNum(ds), core = pushGoal() === 'pushup' ? 'pushup' : LADDER[m.rung];
   const recentTest = pushTests().some(x => x.date < ds && dayNum(ds) - dayNum(x.date) < 7);
   if (typeof m.swap[ds] === 'string' && m.swap[ds].startsWith('xtest:')) { const k = m.swap[ds].slice(6), t = exTests(k); return { ex: k, area: areaOf(k), test: true, xtest: true, target: t.length ? t[t.length - 1].sets : null, options: [] }; }
-  if (m.swap[ds] === 'pushtest' || (isPushTestDay(ds) && !m.swap[ds] && !recentTest)) { const pt = pushTests(); return { ex: 'pushtest', test: true, core: false, target: pt.length ? pt[pt.length - 1].sets[0] : 0, options: [] }; }
-  const pool = [...new Set(['pushup', 'diamond', 'taps'].concat(m.rung >= 2 ? ['walls'] : [], m.rung >= 1 ? [LADDER[m.rung - 1]] : []))].filter(k => k !== core);
-  refreshAreas(); const areas = ['push'].concat(Object.keys(AREA_EX)), area = areas[n % areas.length], cyc = Math.floor(n / areas.length);
+  const goal = pushGoal(), paused = pushPausedOn(ds);
+  if (!paused && (m.swap[ds] === 'pushtest' || (isPushTestDay(ds) && !m.swap[ds] && !recentTest))) { const pt = pushTests(); return { ex: 'pushtest', test: true, core: false, target: pt.length ? pt[pt.length - 1].sets[0] : 0, options: [] }; }
+  const pool = [...new Set(['pushup', 'diamond', 'taps'].concat(m.rung >= 2 ? ['walls'] : [], m.rung >= 1 ? [LADDER[m.rung - 1]] : []))].filter(k => k !== core && (goal === 'hspu' || !OVERHEAD.has(k)));
+  refreshAreas(); const areas = (paused ? [] : ['push']).concat(Object.keys(AREA_EX));
+  if (!areas.length) return { paused: true }; // push paused and no shoulder or forearm work set up
+  const area = areas[n % areas.length], cyc = Math.floor(n / areas.length);
   let ex = areas.length === 1 ? (n % 3 !== 2 ? core : pool[Math.floor(n / 3) % pool.length]) : area === 'push' ? (cyc % 3 === 2 ? pool[cyc % pool.length] : core) : AREA_EX[area][cyc % AREA_EX[area].length];
-  if (!plainSwap(m.swap[ds]) && m.swap[ds] !== 'pushtest') ex = m.swap[ds];
+  if (!plainSwap(m.swap[ds]) && m.swap[ds] !== 'pushtest' && !(paused && areaOf(m.swap[ds]) === 'push') && !(goal !== 'hspu' && OVERHEAD.has(m.swap[ds]))) ex = m.swap[ds];
   if (area !== 'push' && ex === AREA_EX[area][cyc % AREA_EX[area].length] && !m.swap[ds] && !everDone(ex)) return { ex, area, test: true, xtest: true, first: true, target: null, options: [] }; // first time: find your level
-  const a = areaOf(ex), options = a === 'push' ? [core].concat(pool) : (AREA_EX[a] || [ex]).concat([core]);
+  const a = areaOf(ex), options = a === 'push' ? [core].concat(pool) : (AREA_EX[a] || [ex]).concat(paused ? [] : [core]);
   return { ex, area: a, core: ex === core, target: exTarget(ex), options };
 }
 const missionDone = ds => (DB.missions || []).find(x => x.date === ds);
 function missionHTML() {
   const ds = todayStr(), ms = missionFor(ds), done = missionDone(ds), m = mState();
   const core = LADDER[m.rung], un = UNLOCK[core];
-  const ladder = `<div class="ladder"><small>ROAD TO WALL HANDSTAND PUSH-UPS</small><div>${LADDER.map((k, i) => `<span class="rung ${i < m.rung ? 'past' : i === m.rung ? 'now' : ''}">${EXERCISES[k].short}</span>`).join('<span class="rarr">›</span>')}</div>
+  const goalRow = `<div class="pgoal"><small>Push goal</small>${pushGoalSelect()}</div>`;
+  const ladder = pushGoal() !== 'hspu' ? `<div class="ladder">${goalRow}<small>${pushGoal() === 'paused' ? 'Push missions paused. The road to wall handstand push-ups keeps your place.' : 'Push-ups only: pike and handstand work wait. The road keeps your place.'}</small></div>`
+    : `<div class="ladder">${goalRow}<small>ROAD TO WALL HANDSTAND PUSH-UPS</small><div>${LADDER.map((k, i) => `<span class="rung ${i < m.rung ? 'past' : i === m.rung ? 'now' : ''}">${EXERCISES[k].short}</span>`).join('<span class="rarr">›</span>')}</div>
     <small>${un ? `${EXERCISES[core].name}: ${exTarget(core)} / ${un} ${EXERCISES[core].unit} per set unlocks ${EXERCISES[LADDER[m.rung + 1]].name}` : 'Top of the ladder: keep adding reps!'}</small></div>`;
   if (done && done.test && done.ex !== 'pushtest') { const E = EXERCISES[done.ex], u = baseUnit(done.ex), t = exTests(done.ex), prev = t.length > 1 ? t[t.length - 2] : null;
     const show = v => sideTxt(v, isSided(done.ex) ? u : E.unit);
@@ -3612,6 +3636,7 @@ function missionHTML() {
   if (done && done.test) { const pt = pushTests(), best = Math.max(...pt.map(x => x.sets[0])), prev = pt.length > 1 ? pt[pt.length - 2].sets[0] : null;
     return `<div class="mission done"><div class="mhead"><span class="mi">📏</span><div><small>PUSH-UP TEST DONE</small><b>${done.sets[0]} strict push-ups</b><span>${prev != null ? (done.sets[0] - prev >= 0 ? '+' : '') + (done.sets[0] - prev) + ' vs last test · ' : ''}Best ${best}. Push-up target set to 3 × ${exTarget('pushup')}. Next test ${nextPushTest() ? wday(nextPushTest()) : 'in 2 weeks'}.</span></div></div>${ladder}</div>`; }
   if (done) { const E = EXERCISES[done.ex]; return `<div class="mission done"><div class="mhead"><span class="mi">✅</span><div><small>DAILY MISSION COMPLETE</small><b>${E.name}: ${done.sets.join(' · ')} ${E.unit}</b><span>${done.hit ? 'All sets hit, so the target goes up next time.' : 'Logged. The target stays or drops a little next time.'} New mission tomorrow.</span></div></div>${ladder}</div>`; }
+  if (ms.paused) return `<div class="mission done"><div class="mhead"><span class="mi">⏸️</span><div><small>DAILY MISSION</small><b>Push missions paused</b><span>Nothing to do today. Your streak is safe. Switch back when your shoulder is ready.</span></div></div>${ladder}</div>`;
   if (ms.recovery) return `<div class="mission done"><div class="mhead"><span class="mi">🛌</span><div><small>DAILY MISSION</small><b>Recovery day</b><span>No strength work today: muscles adapt while they rest. Your streak is safe.</span></div></div><div class="btnrow" style="margin:8px 0 0"><button class="small" data-mtrain>💪 I want to train anyway</button></div>${ladder}</div>`;
   const E = EXERCISES[ms.ex];
   if (ms.xtest) { const u = baseUnit(ms.ex), sided = isSided(ms.ex), secs = u === 's', last = ms.target;
@@ -3638,7 +3663,7 @@ function antagHTML(area) {
 let missionKey = '';
 function renderMissions(force) {
   const ds = todayStr(), ms = missionFor(ds), d = missionDone(ds), m = mState();
-  const key = [ds, ms.ex, ms.target, d ? d.id : '', m.rung, m.swap[ds] || ''].join('|');
+  const key = [ds, ms.ex, ms.target, d ? d.id : '', m.rung, m.swap[ds] || '', pushGoal()].join('|');
   if (!force && key === missionKey) return;
   missionKey = key;
   const h = missionHTML(); $('#missionTrain').innerHTML = h; $('#missionTroph').innerHTML = h;
@@ -3853,7 +3878,7 @@ function perfectDays() {
   const wd = new Set((DB.weights || []).map(w => w.date)), md = new Set((DB.missions || []).map(m => m.date));
   const rd = new Set(DB.sessions.filter(s => s.type === 'program' && !s.stopped).map(s => dayOf(s.date)));
   const needRehab = !!activeInjury();
-  const days = new Set([...wd].filter(d => (md.has(d) || isRecoveryDay(d)) && (!needRehab || rd.has(d) || restDayOK(d))));
+  const days = new Set([...wd].filter(d => (md.has(d) || isRecoveryDay(d) || (pushPausedOn(d) && missionFor(d).paused)) && (!needRehab || rd.has(d) || restDayOK(d))));
   return [...days];
 }
 function restDayOK(d) {
@@ -3965,7 +3990,7 @@ function questList(g) {
   const pend = DB.sessions.filter(s => ZONE(s.type) && (!s.pain || s.pain.after == null) && dayOf(s.date) < td && dayNum(td) - dayNum(dayOf(s.date)) <= 2).sort(byDate).pop();
   if (pend) q.push({ icon: '📝', name: 'Rate next-morning pain', sub: '+10 XP · ' + new Date(pend.date).toLocaleDateString('en-US', { weekday: 'short' }) + ' session', done: false, go: 'pain:' + pend.id });
   const ms = missionFor(td), mdn = missionDone(td);
-  q.push({ icon: ms.recovery ? '🛌' : ms.test ? '📏' : '🎯', name: ms.xtest ? 'Max test' : ms.test ? 'Push-up test day' : ms.area === 'shoulder' ? 'Shoulder mission' : ms.area === 'forearm' ? 'Forearm mission' : 'Push mission', sub: mdn ? 'Done' : ms.recovery ? 'Recovery day: nothing to do' : ms.xtest ? EXERCISES[ms.ex].name + ' · +30 XP' : ms.test ? 'Max strict push-ups, one set · +30 XP' : EXERCISES[ms.ex].name + ' 3 × ' + ms.target + ' · +25 XP', done: !!mdn || !!ms.recovery, go: 'mission' });
+  if (!ms.paused) q.push({ icon: ms.recovery ? '🛌' : ms.test ? '📏' : '🎯', name: ms.xtest ? 'Max test' : ms.test ? 'Push-up test day' : ms.area === 'shoulder' ? 'Shoulder mission' : ms.area === 'forearm' ? 'Forearm mission' : 'Push mission', sub: mdn ? 'Done' : ms.recovery ? 'Recovery day: nothing to do' : ms.xtest ? EXERCISES[ms.ex].name + ' · +30 XP' : ms.test ? 'Max strict push-ups, one set · +30 XP' : EXERCISES[ms.ex].name + ' 3 × ' + ms.target + ' · +25 XP', done: !!mdn || !!ms.recovery, go: 'mission' });
   const climbed = (DB.climbs || []).some(c => c.date === td);
   if (MOD('kilter')) q.push({ icon: '🧗', name: 'Bonus: log a Kilter climb', sub: climbed ? 'Done' : '+5 XP, +8 with style tags', done: climbed, go: 'skills' });
   return q;
@@ -4480,6 +4505,13 @@ function init() {
   $('#btnCloseDetail').onclick = () => $('#detailCard').classList.add('hidden');
   $('#resultHand').onchange = e => setSessionHand(lastResultId, e.target.value);
   $('#detailHand').onchange = e => setSessionHand(detailId, e.target.value);
+  // notes on a finished session: typed in the result or in History, saved as you type
+  let notesTimer = 0;
+  [['#resultNotes', () => lastResultId], ['#detailNotes', () => detailId]].forEach(([sel, id]) => $(sel).addEventListener('input', e => {
+    const se = DB.sessions.find(x => x.id === id()); if (!se) return;
+    se.notes = e.target.value; clearTimeout(notesTimer); notesTimer = setTimeout(() => { se.notes = se.notes.trim(); save(); }, 400);
+  }));
+  $$('.sessNotes').forEach(el => el.addEventListener('change', () => { clearTimeout(notesTimer); save(); })); // leaving the box saves at once
   const hold = $('#btnHold');
   hold.addEventListener('pointerdown', e => { sim.hold = true; hold.setPointerCapture(e.pointerId); });
   ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => hold.addEventListener(ev, () => sim.hold = false));
@@ -4580,6 +4612,8 @@ init();
 initProfiles();
 initOutdoor(); renderModList(); applyModules(); initLangPicker(); if (Array.isArray(DB.settings.restDays) && !Array.isArray(DB.settings.restHist)) { DB.settings.restHist = [{ from: todayStr(), days: DB.settings.restDays }]; save(); }
 renderRestSet(); bindRestChips($('#restSet'), () => renderMissions(true));
+renderPushGoalSet(); $('#pushGoalSet').onchange = e => { if (e.target.matches('[data-pushgoal]')) setPushGoal(e.target.value); };
+['#missionTrain', '#missionTroph'].forEach(id => $(id).addEventListener('change', e => { if (e.target.matches('[data-pushgoal]')) setPushGoal(e.target.value); }));
 renderEqSet(); $('#eqSet').onchange = e => { const k = e.target.dataset.eq; if (!k) return; DB.settings.equip = Object.assign({}, DB.settings.equip, { [k]: e.target.checked }); save(); renderMissions(true); };
 
 setTimeout(checkUpdate, 1500); document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
