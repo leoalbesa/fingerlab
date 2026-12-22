@@ -8,7 +8,7 @@ const CLIMBER_3D_PUBLIC = false;
 // Before the app shows, check it is the latest version: GitHub Pages and the browser can hand out an old copy for a few
 // minutes. build.txt holds the newest BUILD (tools/stamp_build.py writes both). If it differs, reload at once; with a slow
 // or no connection, show this copy after 0.8 s (the "New version available" bar still appears later).
-const BUILD = '586d734a5467';
+const BUILD = '5ccfc554b486';
 (function () {
   if (!/^https?:/.test(location.protocol) || sessionStorage.getItem('fl-reloaded') === BUILD) return;
   const de = document.documentElement, show = () => { de.style.visibility = ''; }, ctl = new AbortController();
@@ -133,6 +133,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 .warn{background:color-mix(in srgb,var(--danger) 10%,var(--card));border:1px solid color-mix(in srgb,var(--danger) 40%,var(--line));color:var(--ink);border-radius:10px;padding:9px 12px;font-size:14px;margin-top:10px}
 .helper{font-size:13px;color:var(--muted);margin:2px 0 6px}
 .helper button{margin:4px 4px 0 0}
+.loadform{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.loadform>div{flex:1 1 110px}.loadform input,.loadform select{margin:0}
+.lweeks{display:flex;align-items:flex-end;gap:6px;height:130px;margin:12px 0 4px}.lwk{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;color:var(--muted);height:100%;justify-content:flex-end}.lbar{width:100%;max-width:44px;display:flex;flex-direction:column-reverse;border-radius:6px;overflow:hidden;background:var(--line)}.lbar i{display:block}.lwk b{color:var(--ink);font-size:11px}.lkey{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--muted)}.lkey i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
 .painbox{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0 4px;max-width:460px}
 .zone-ok{color:var(--work)!important}.zone-low{color:var(--rest)!important}.zone-high{color:var(--danger)!important}
 .wide{grid-column:1/-1}
@@ -346,6 +348,21 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 
   <!-- HISTORY -->
   <section id="view-history" class="hidden">
+    <div class="card" id="loadCard">
+      <h2>Training load</h2>
+      <div class="note" style="margin-top:0">Session RPE (0–10) × minutes, in arbitrary units (UA). FingerLab sessions count once you rate their RPE; log the rest of your training here.</div>
+      <div class="loadform">
+        <div><label>Date<input type="date" id="actDate"></label></div>
+        <div><label>Training<select id="actKind"><option value="climb">Climbing</option><option value="run">Running</option><option value="gym">Gym</option><option value="other">Other</option></select></label></div>
+        <div><label>Minutes<input type="number" id="actMins" min="1" step="1" placeholder="45"></label></div>
+        <div><label>RPE (0–10)<select id="actRpe"><option value="">—</option><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select></label></div>
+        <div style="flex:2 1 180px"><label>Notes<input id="actNotes" placeholder="e.g. Polar run, felt heavy at the end"></label></div>
+        <div style="align-self:end"><button class="primary" id="btnAddAct">Add</button></div>
+      </div>
+      <div id="loadWeeks"></div>
+      <div class="note" id="loadSummary"></div>
+      <div id="loadList"></div>
+    </div>
     <div class="card">
       <div class="filters">
         <div><label>Test</label><select id="fTest"></select></div>
@@ -689,8 +706,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="translations.js?v=586d734a5467"></script>
-<script src="i18n.js?v=586d734a5467"></script>
+<script src="translations.js?v=5ccfc554b486"></script>
+<script src="i18n.js?v=5ccfc554b486"></script>
 <script>
 /* ================= helpers ================= */
 const $ = s => document.querySelector(s);
@@ -825,12 +842,12 @@ const PROFILES = loadProfiles();
 function saveProfiles() { try { localStorage.setItem(PKEY, JSON.stringify(PROFILES)); } catch (e) { } }
 const curProfile = () => PROFILES.list.find(x => x.id === PROFILES.active);
 const KEY = keyFor(PROFILES.active);
-const DB = { settings: { bw: 70, prep: 5, sound: true, test: 'max', hand: 'L', grip: 'Half crimp', edge: 20, params: {}, activeInjury: null }, sessions: [], injuries: [], weights: [], climbs: [], outdoor: [], missions: [] };
+const DB = { settings: { bw: 70, prep: 5, sound: true, test: 'max', hand: 'L', grip: 'Half crimp', edge: 20, params: {}, activeInjury: null }, sessions: [], injuries: [], weights: [], climbs: [], outdoor: [], missions: [], activities: [] };
 let storageOK = true;
 function load() {
   try {
     const d = readProfileData(PROFILES.active);
-    if (d) { Object.assign(DB.settings, d.settings || {}); DB.sessions = d.sessions || []; DB.injuries = d.injuries || []; DB.prog = d.prog || {}; DB.weights = d.weights || []; DB.climbs = d.climbs || []; DB.outdoor = d.outdoor || []; DB.missions = d.missions || []; DB.mstate = d.mstate || null; DB.game = d.game || {}; DB.kilterLib = d.kilterLib || null; DB.boardPhoto = d.boardPhoto || null; DB.weights.forEach((w, i) => { if (!w.id) w.id = 'w' + Date.parse(w.date) .toString(36) + i; }); }
+    if (d) { Object.assign(DB.settings, d.settings || {}); DB.sessions = d.sessions || []; DB.injuries = d.injuries || []; DB.prog = d.prog || {}; DB.weights = d.weights || []; DB.climbs = d.climbs || []; DB.outdoor = d.outdoor || []; DB.missions = d.missions || []; DB.activities = d.activities || []; DB.mstate = d.mstate || null; DB.game = d.game || {}; DB.kilterLib = d.kilterLib || null; DB.boardPhoto = d.boardPhoto || null; DB.weights.forEach((w, i) => { if (!w.id) w.id = 'w' + Date.parse(w.date) .toString(36) + i; }); }
   } catch (e) { storageOK = false; }
   if (DB.settings.bwSet == null) { // data from before bwSet existed: results at exactly 70 kg before any weigh-in used the placeholder
     const first = DB.weights.map(w => w.date).sort()[0];
@@ -1097,11 +1114,11 @@ const METRICS = {
 };
 const ZONE = t => t === 'rehab' || t === 'program' || t === 'warmup';
 const PROGRAMS = {
-  capacity: { name: 'Capacity · low load', range: [30, 50], start: 30, step: 5, work: 10, rest: 20, reps: 20, sets: 1, setRest: 60, freq: 'Daily, up to 2×/day with ≥6 h between sessions',
+  capacity: { name: 'Capacity · low load', range: [30, 50], start: 30, step: 5, rirAim: 3, rirUp: 3, loss: 15, work: 10, rest: 20, reps: 20, sets: 1, setRest: 60, freq: 'Daily, up to 2×/day with ≥6 h between sessions',
     why: 'Low-intensity 10 s holds for ~10 min (Gilmore et al. 2024, Sports Med Open) and short loading bouts with ≥6 h rest for connective tissue (Baar 2017, Sports Med). Start here after an injury.' },
-  strength: { name: 'Submax strength', range: [55, 75], start: 55, step: 5, work: 10, rest: 60, reps: 6, sets: 2, setRest: 120, freq: '3×/week, ≥48 h apart',
+  strength: { name: 'Submax strength', range: [55, 75], start: 55, step: 5, rirAim: 2, rirUp: 3, loss: 10, work: 10, rest: 60, reps: 6, sets: 2, setRest: 120, freq: '3×/week, ≥48 h apart',
     why: 'Bridge between low-load holds and heavy loading. Clinical progression step, not a protocol from one specific study.' },
-  heavy: { name: 'Heavy · late stage', range: [75, 90], start: 75, step: 2.5, work: 3, rest: 3, reps: 4, sets: 5, setRest: 90, freq: '2–3×/week, ≥48 h apart',
+  heavy: { name: 'Heavy · late stage', range: [75, 90], start: 75, step: 2.5, rirAim: 2, rirUp: 3, loss: 10, work: 3, rest: 3, reps: 4, sets: 5, setRest: 90, freq: '2–3×/week, ≥48 h apart',
     why: '5 sets × 4 × 3 s at high load, the tendon-adaptation protocol of Bohm, Mersmann & Arampatzis (studied in the Achilles/patellar tendon, not pulleys). Only when submax strength at 75% is pain-free, and ideally with your physio\'s OK.' }
 };
 const PROG_ORDER = ['capacity', 'strength', 'heavy'];
@@ -1552,17 +1569,29 @@ function tickTest() {
 function nextPhase() {
   const ph = T.plan[T.idx];
   if (ph.kind === 'work') closeRep(ph);
+  if (T.skipSet) { // the force-loss limit ended this set: go to the set break, or finish after the last set
+    T.skipSet = false; const j = T.plan.findIndex((x, i) => i > T.idx && x.setBreak);
+    if (j < 0) finishTest(false); else enterPhase(j);
+    return;
+  }
   if (T.idx + 1 >= T.plan.length) finishTest(false); else enterPhase(T.idx + 1);
 }
 function closeRep(ph) {
   const r = T.reps[ph.rep - 1];
   if (r && r.end == null) {
     r.end = now() - T.t0; T.bands.push([r.start, r.end]);
+    // force loss: how far the steady part of the rep fell below its target. Past the program's limit the load drops to
+    // what you held; a second time in the same set ends that set early, as a velocity-loss limit does in VBT
     if (T.type === 'program' && r.samples.length > 10) {
       const steady = r.samples.filter(x => x[0] - r.samples[0][0] >= 1).map(x => x[1]);
-      const mm = steady.length ? mean(steady) : 0;
-      T.lowReps = mm < 0.9 * r.target ? (T.lowReps || 0) + 1 : 0;
-      if (T.lowReps >= 2) { adjustTarget(0.9, 'Could not hold the target on 2 reps in a row – load lowered 10% for the rest of the session.'); T.lowReps = 0; }
+      const mm = steady.length ? mean(steady) : 0, lim = (PROGRAMS[T.p.program] || {}).loss || 10;
+      r.loss = r.target > 0 ? Math.max(0, (1 - mm / r.target) * 100) : 0;
+      if (r.loss > lim) {
+        if (T.lossSet !== ph.set) { T.lossSet = ph.set; T.lossHits = 0; }
+        T.lossHits++;
+        if (T.lossHits === 1) adjustTarget(Math.max(0.5, mm / r.target), 'Rep ' + ph.rep + ': force fell ' + Math.round(r.loss) + '% below the target (limit ' + lim + '%). Load set to what you held.');
+        else if (T.plan.some((x, i) => i > T.idx && x.kind === 'work')) { T.skipSet = true; T.adjustments.push('Rep ' + ph.rep + ': force fell past the limit again, so the set ended early.'); toast('Force fell past the limit again: set ended. Rest, then the next set starts.', 5000); }
+      }
     }
   }
 }
@@ -1676,7 +1705,7 @@ function downsample(trace, hz = 10) {
 function analyse(T) {
   const reps = T.reps.filter(r => r && r.samples.length > 3).map(r => {
     const f = r.samples.map(x => x[1]);
-    return { rep: r.rep, peak: Math.max(...f), mean: ZONE(T.type) ? mean(f) : activeStats(r.samples).mean, dur: r.samples[r.samples.length - 1][0] - r.samples[0][0], rfd: peakRFD(r.samples), _s: r.samples, firstAbove: r.firstAbove, lastAbove: r.lastAbove, target: r.target };
+    return { rep: r.rep, peak: Math.max(...f), mean: ZONE(T.type) ? mean(f) : activeStats(r.samples).mean, dur: r.samples[r.samples.length - 1][0] - r.samples[0][0], rfd: peakRFD(r.samples), _s: r.samples, firstAbove: r.firstAbove, lastAbove: r.lastAbove, target: r.target, loss: r.loss };
   });
   if (!reps.length) return null;
   const m = {}, bw = T.bw;
@@ -1879,8 +1908,9 @@ function sessionStats(s) {
 }
 function repsTable(s) {
   if (s.reps.length < 2) return '';
-  return '<table><thead><tr><th>Rep</th><th>Peak (kg)</th><th>Mean (kg)</th><th>Peak RFD (kg/s)</th><th>Duration (s)</th></tr></thead><tbody>' +
-    s.reps.map(r => `<tr><td>${r.rep}</td><td>${fmt(r.peak)}</td><td>${fmt(r.mean)}</td><td>${fmt(r.rfd, 0)}</td><td>${fmt(r.dur, 1)}</td></tr>`).join('') + '</tbody></table>';
+  const lim = s.type === 'program' && s.reps.some(r => r.loss != null) ? ((PROGRAMS[s.params.program] || {}).loss || 10) : null;
+  return '<table><thead><tr><th>Rep</th><th>Peak (kg)</th><th>Mean (kg)</th>' + (lim != null ? `<th>Force loss (%, limit ${lim})</th>` : '') + '<th>Peak RFD (kg/s)</th><th>Duration (s)</th></tr></thead><tbody>' +
+    s.reps.map(r => `<tr><td>${r.rep}</td><td>${fmt(r.peak)}</td><td>${fmt(r.mean)}</td>${lim != null ? `<td${r.loss > lim ? ' style="color:var(--danger);font-weight:600"' : ''}>${r.loss != null ? fmt(r.loss, 0) : '–'}</td>` : ''}<td>${fmt(r.rfd, 0)}</td><td>${fmt(r.dur, 1)}</td></tr>`).join('') + '</tbody></table>';
 }
 function titleOf(s) {
   const d = new Date(s.date);
@@ -1896,7 +1926,7 @@ function showSession(s, where, quiet) {
     $('#resultReps').innerHTML = repsTable(s);
     const ri = resumeInfo(s);
     $('#resultRec').innerHTML = ri ? `<div class="rec"><b>Warm-up stopped</b> (${ri.label}). <button class="small primary" data-continue-wu="${s.id}">▶ Continue warm-up</button></div>` : s.rehabMax ? rehabMaxResultHTML(s) : s.type === 'warmup' ? `<div class="rec"><b>Warm-up done ✓</b> Start your test now while you are warm. <button class="small primary" data-gotest="max">Set up Max pull</button></div>` : recHTML(s);
-    $('#resultPain').innerHTML = painHTML(s); $('#resultNotes').value = s.notes || '';
+    $('#resultPain').innerHTML = painHTML(s) + `<div class="effbox" data-for="${s.id}">${effortHTML(s)}</div>`; $('#resultNotes').value = s.notes || '';
     $('#savedMsg').textContent = storageOK ? 'Saved ✓' : 'Not saved (storage off) – export a backup';
     requestAnimationFrame(() => drawTrace($('#resultChart'), s));
     if (!quiet) $('#resultCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1907,7 +1937,7 @@ function showSession(s, where, quiet) {
     $('#detailStats').innerHTML = sessionStats(s); $('#detailNotes').value = s.notes || ''; // notes stay editable after the session
     $('#detailReps').innerHTML = repsTable(s);
     $('#detailRec').innerHTML = recHTML(s);
-    $('#detailPain').innerHTML = painHTML(s);
+    $('#detailPain').innerHTML = painHTML(s) + `<div class="effbox" data-for="${s.id}">${effortHTML(s)}</div>`;
     requestAnimationFrame(() => drawTrace($('#detailChart'), s));
     if (!quiet) $('#detailCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -1941,11 +1971,13 @@ function computeRec(s) {
   else if ((s.adjustments || []).length) { why = 'The load had to be lowered during the session. Repeat this load until you can hold it.'; }
   else if (m.inZone != null && m.inZone < 75) { why = 'Only ' + fmt(m.inZone, 0) + '% of the time in the zone. Repeat this load until it is steady (75% or more).'; }
   else if (pd == null) { why = 'Rate your pain during the session (below) to get a progression.'; }
+  else if (s.rir === 0) { next = pct - P.step; why = 'Completed, but with nothing left in reserve: too close to failure for rehab. Step back a little.'; }
+  else if (s.rir != null && s.rir < P.rirUp) { why = 'Right effort (' + s.rir + ' rep' + (s.rir === 1 ? '' : 's') + ' in reserve, aim about ' + P.rirAim + '). Repeat this load; step up once you finish with ' + P.rirUp + ' or more in reserve.'; }
   else if (pct >= P.range[1]) {
     const i = PROG_ORDER.indexOf(s.params.program); advance = i < PROG_ORDER.length - 1 ? PROG_ORDER[i + 1] : null;
     why = 'You completed the top of this program pain-free.' + (advance ? ' Next step: ' + PROGRAMS[advance].name + '. Re-test your max first (pain-free effort).' : ' Re-test your max.');
   }
-  else { next = pct + P.step; up = true; why = 'Pain ' + pd + '/10 and steady on target: step up. Only if the finger feels fine tomorrow morning (2/10 or less).'; }
+  else { next = pct + P.step; up = true; why = (s.rir != null ? s.rir + '+ reps in reserve, pain ' + pd + '/10: step up.' : 'Pain ' + pd + '/10 and steady on target: step up. Rate reps in reserve for a finer suggestion.') + ' Only if the finger feels fine tomorrow morning (2/10 or less).'; }
   next = Math.min(P.range[1], Math.max(lo, next));
   return { pct: next, why, up, advance };
 }
@@ -1969,7 +2001,7 @@ function applyRecommendation(s) {
 function recHTML(s) {
   if (s.type !== 'program' || !s.rec) return '';
   const st = progState(s.hand), kg = st.max ? Math.round(st.max * s.rec.pct / 100 * 2) / 2 : null;
-  return `<div class="rec"><b>Next session: ${s.rec.pct}%${kg ? ' · ' + kg + ' kg' : ''}</b> (${PROGRAMS[s.params.program].name}) — ${esc(s.rec.why)}` +
+  return `<div class="rec"><b>Next session: ${s.rec.pct}%${kg ? ' · ' + kg + ' kg' : ''}</b> <span>(${PROGRAMS[s.params.program].name})</span> — <span>${esc(s.rec.why)}</span>` +
     ((s.adjustments || []).length ? `<br><span class="muted">During the session: ${s.adjustments.map(esc).join(' ')}</span>` : '') + '</div>';
 }
 function renderProgram() {
@@ -1993,6 +2025,7 @@ function renderProgram() {
     <div><label>3 · Intensity</label><div class="inten"><button id="progMinus">−</button><div class="pv">${pp.pct}%<small>${pp.target != null ? pp.target + ' kg' : 'enter max'}</small></div><button id="progPlus">+</button>
       <span class="muted" style="font-size:13px">Program range ${P.range[0]}–${P.range[1]}%</span></div></div>
     ${rec ? `<div class="rec"><b>Suggested: ${rec.pct}%</b> — ${esc(rec.why)}${rec.pct !== pp.pct ? ` <button class="small" id="progApplyRec">Use ${rec.pct}%</button>` : ''}${rec.advance ? ` <button class="small" id="progAdvance">Switch to ${PROGRAMS[rec.advance].name}</button>` : ''}</div>` : ''}
+    <div class="helper"><b>Effort:</b> pick a load you could hold about ${P.rirAim} more reps with: ${P.reps}(${P.reps + P.rirAim}) per set. Force falling more than ${P.loss}% below the target lowers the load, twice in a set ends the set.</div>
     <div class="helper"><b>Session:</b> ${P.sets > 1 ? P.sets + ' sets × ' : ''}${P.reps} × ${P.work} s at <b>${pp.target != null ? pp.target + ' kg' : '—'}</b> (zone ±10%), ${P.rest} s rest${P.sets > 1 ? ', ' + P.setRest + ' s between sets' : ''} · about ${mins} min. Tap <b>Pain / discomfort</b> during the session: 1–2 if it just feels uncomfortable: at 3–4/10 the load drops 15%, at 5+/10 the session stops.</div>`;
   const setPct = v => { if (T) return; st.pct[st.program] = Math.min(P.range[1], Math.max(Math.max(10, P.range[0] - 10), v)); save(); renderProgram(); };
   $('#progMax').disabled = !!T;
@@ -2011,6 +2044,33 @@ function painHTML(s) {
     <div><label>Pain / discomfort during (0–10)<select data-pain="${s.id}" data-k="during">${opts(p.during)}</select></label></div>
     <div><label>Pain / discomfort next morning (0–10)<select data-pain="${s.id}" data-k="after">${opts(p.after)}</select></label></div></div>
     <div class="note" style="margin-top:0">${s.type === 'program' ? 'Pain drives the next-session suggestion. Rate next-morning pain tomorrow (History → View, or the reminder on the Train tab).' : s.injury ? 'Rate the next-morning pain tomorrow from History → View.' : 'Optional – useful if anything hurts.'}</div>`;
+}
+// session RPE (CR-10) × minutes = internal load in arbitrary units (UA), Foster's session-RPE method
+const sessMins = s => s.mins != null ? s.mins : s.trace && s.trace.length ? Math.max(1, Math.round(s.trace[s.trace.length - 1][0] / 60)) : null;
+const sessLoad = s => s.rpe != null && sessMins(s) ? s.rpe * sessMins(s) : null;
+function effortHTML(s) {
+  const o = (v, n, last) => '<option value="">—</option>' + Array.from({ length: n }, (_, i) => `<option value="${i}"${v === i ? ' selected' : ''}>${last && i === n - 1 ? last : i}</option>`).join('');
+  const P = PROGRAMS[s.params && s.params.program], L = sessLoad(s);
+  return `<div class="painbox">${s.type === 'program' ? `<div><label>Reps you could still have held (0 = none)<select data-eff="${s.id}" data-k="rir">${o(s.rir, 6, '5+')}</select></label></div>` : ''}
+    <div><label>Session effort, RPE (0–10)<select data-eff="${s.id}" data-k="rpe">${o(s.rpe, 11)}</select></label></div>
+    <div><label>Minutes<input type="number" min="1" step="1" data-eff="${s.id}" data-k="mins" value="${sessMins(s) ?? ''}"></label></div></div>
+    <div class="note" style="margin-top:0">${s.type === 'program' && P ? `<span>Aim: about ${P.rirAim} reps in reserve at the end of each set.</span> ` : ''}<span>RPE × minutes = this session's load.</span>${L != null ? ` <b>${L} UA</b>` : ''} <span>It adds up in History → Training load.</span></div>`;
+}
+function onEffortChange(e) {
+  const el = e.target.closest('[data-eff]'); if (!el) return;
+  const s = DB.sessions.find(x => x.id === el.dataset.eff); if (!s) return;
+  const v = el.value === '' ? null : +el.value, k = el.dataset.k;
+  if (k === 'mins') { if (v > 0) s.mins = Math.round(v); else delete s.mins; } else if (v == null) delete s[k]; else s[k] = v;
+  if (s.type === 'program') {
+    applyRecommendation(s);
+    if (lastResultId === s.id) $('#resultRec').innerHTML = recHTML(s);
+    if (!$('#detailCard').classList.contains('hidden')) $('#detailRec').innerHTML = recHTML(s);
+    renderProgram();
+  }
+  save(); refreshHistory();
+  $$(`[data-eff="${s.id}"]`).forEach(x => { if (x !== el && x.dataset.k === k) x.value = el.value; });
+  $$('.effbox').forEach(b => { if (b.dataset.for === s.id) b.innerHTML = effortHTML(s); });
+  toast(k === 'rir' ? 'Reps in reserve saved' : 'Saved');
 }
 function onPainChange(e) {
   const el = e.target.closest('[data-pain]'); if (!el) return;
@@ -2036,7 +2096,37 @@ function deleteSession(id) {
 }
 
 /* ================= history ================= */
+// Training load: session RPE × minutes per day and week (FingerLab sessions with an RPE, plus other training you log)
+const LOAD_KINDS = { fingers: ['FingerLab sessions', '#2563eb'], climb: ['Climbing', '#16a34a'], run: ['Running', '#f59e0b'], gym: ['Gym', '#7c3aed'], other: ['Other', '#64748b'] };
+const weekStart = ds => addDays(ds, -((new Date(ds + 'T12:00:00').getDay() + 6) % 7));
+function loadItems() {
+  const a = DB.sessions.filter(x => sessLoad(x) != null).map(x => ({ date: todayStr(new Date(x.date)), kind: 'fingers', ua: sessLoad(x) }));
+  return a.concat((DB.activities || []).filter(x => x.rpe != null && x.mins > 0).map(x => ({ date: x.date, kind: x.kind, ua: x.rpe * x.mins })));
+}
+function renderLoad() {
+  const box = $('#loadWeeks'); if (!box) return;
+  if (!$('#actDate').value) $('#actDate').value = todayStr();
+  const items = loadItems(), w0 = weekStart(todayStr()), weeks = Array.from({ length: 8 }, (_, i) => addDays(w0, (i - 7) * 7));
+  const by = weeks.map(w => { const t = {}; items.filter(x => weekStart(x.date) === w).forEach(x => t[x.kind] = (t[x.kind] || 0) + x.ua); return t; });
+  const tot = by.map(t => Object.values(t).reduce((a, b) => a + b, 0)), top = Math.max(1, ...tot);
+  box.innerHTML = `<div class="lweeks">${weeks.map((w, i) => `<div class="lwk"><b>${tot[i] ? Math.round(tot[i]) : ''}</b><div class="lbar" style="height:${Math.max(3, tot[i] / top * 100)}%">${Object.keys(LOAD_KINDS).filter(k => by[i][k]).map(k => `<i style="background:${LOAD_KINDS[k][1]};height:${by[i][k] / tot[i] * 100}%"></i>`).join('')}</div><span>${i === 7 ? 'This week' : new Date(w + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span></div>`).join('')}</div>
+    <div class="lkey">${Object.values(LOAD_KINDS).map(([n, c]) => `<span><i style="background:${c}"></i>${n}</span>`).join('')}</div>`;
+  const prev = tot.slice(3, 7), had = prev.filter(x => x > 0), avg = had.length ? had.reduce((a, b) => a + b, 0) / had.length : null;
+  $('#loadSummary').innerHTML = !items.length ? 'No load yet: rate the RPE of a session (in its result or History → View) or log a training above.'
+    : `<b>This week so far: ${Math.round(tot[7])} UA</b>` + (avg ? `<span> · Your usual week (last 4 with training): ${Math.round(avg)} UA</span>` + (tot[7] > avg * 1.3 ? '<b> · Well above your usual: watch recovery and finger pain.</b>' : '') : '');
+  const recent = (DB.activities || []).slice().sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
+  $('#loadList').innerHTML = recent.length ? '<table><thead><tr><th>Date</th><th>Training</th><th>Min</th><th>RPE</th><th>Load (UA)</th><th>Notes</th><th></th></tr></thead><tbody>' +
+    recent.map(a => `<tr><td>${new Date(a.date + 'T12:00:00').toLocaleDateString('en-US')}</td><td>${(LOAD_KINDS[a.kind] || LOAD_KINDS.other)[0]}</td><td>${a.mins}</td><td>${a.rpe}</td><td>${a.rpe * a.mins}</td><td>${esc(a.notes || '')}</td><td><button class="small" data-actdel="${a.id}">Delete</button></td></tr>`).join('') + '</tbody></table>' : '';
+}
+function addActivity() {
+  const mins = Math.round(+$('#actMins').value), rpe = $('#actRpe').value, date = $('#actDate').value || todayStr();
+  if (!(mins > 0) || rpe === '') { toast('Enter the minutes and the RPE.'); return; }
+  DB.activities = DB.activities || [];
+  DB.activities.push({ id: 'a' + Date.now().toString(36), date, kind: $('#actKind').value, mins, rpe: +rpe, notes: $('#actNotes').value.trim() || undefined });
+  save(); $('#actMins').value = ''; $('#actRpe').value = ''; $('#actNotes').value = ''; renderLoad(); toast('Training logged');
+}
 function refreshHistory() {
+  renderLoad();
   const fT = $('#fTest');
   if (!fT.options.length) Object.entries(TESTS).forEach(([k, v]) => { if (!v.hidden || DB.sessions.some(x => x.type === k)) fT.add(new Option(v.name, k)); });
   const grips = [...new Set(DB.sessions.map(s => s.grip).filter(Boolean))];
@@ -2187,6 +2277,7 @@ function importJson(file) {
       mergeSettings(DB, d);
       const kc = new Set((DB.climbs || []).map(c => c.id)); (d.climbs || []).forEach(c => { if (c && c.id && !kc.has(c.id)) DB.climbs.push(c); });
       DB.outdoor = DB.outdoor || []; const oc = new Set(DB.outdoor.map(c => c.id)); (d.outdoor || []).forEach(c => { if (c && c.id && !oc.has(c.id)) DB.outdoor.push(c); });
+      DB.activities = DB.activities || []; const ac = new Set(DB.activities.map(a => a.id)); (d.activities || []).forEach(a => { if (a && a.id && !ac.has(a.id)) DB.activities.push(a); });
       if (d.settings && d.settings.goalKg && !DB.settings.goalKg) DB.settings.goalKg = d.settings.goalKg;
       syncBw();
       renderInjuries(); renderProgram();
@@ -4450,7 +4541,9 @@ function init() {
   $('#btnTare').onclick = tare;
   $('#btnResetPeak').onclick = () => { S.peak = 0; };
   $('#btnStart').onclick = () => { pendingResume = null; startTest(); };
-  document.addEventListener('change', onPainChange);
+  document.addEventListener('change', onPainChange); document.addEventListener('change', onEffortChange);
+  $('#btnAddAct').onclick = addActivity;
+  $('#loadList').addEventListener('click', e => { const b = e.target.closest('[data-actdel]'); if (b) confirmTap(b, 'Sure?', () => { DB.activities = DB.activities.filter(a => a.id !== b.dataset.actdel); save(); renderLoad(); toast('Deleted 1'); }); });
   $('#resultRec').addEventListener('click', e => {
     const cw = e.target.closest('[data-continue-wu]');
     if (cw && !T) {

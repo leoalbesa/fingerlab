@@ -61,6 +61,9 @@ class App:
         page.goto(BASE)
         page.wait_for_timeout(900)
         page.evaluate("() => document.querySelectorAll('.celebrate').forEach(e => e.remove())")
+        # badge and level popups stay in the page (tests can count them) but never cover a button: a secret badge for
+        # logging at night must not make a test depend on the time it runs
+        page.add_style_tag(content='.celebrate{display:none !important}')
         return page
 
 

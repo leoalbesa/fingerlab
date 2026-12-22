@@ -362,6 +362,44 @@ def flow_rehab_step_back(app):
     page.close()
 
 
+def flow_effort_and_load(app):
+    print('flow: reps in reserve, force-loss limit and training load')
+    page = app.open(empty({'bw': 80}))
+    r = page.evaluate("""() => {
+      const mk = (id, rir) => ({ id, type: 'program', hand: 'L', date: '2026-12-20T18:00:00Z', stopped: false, pain: { during: 1 }, rir,
+        params: { program: 'strength', pct: 65 }, metrics: { repsDone: 12, repsPlanned: 12, inZone: 85 }, adjustments: [] });
+      const out = {};
+      [0, 1, 2, 3].forEach(n => { DB.sessions = [mk('s' + n, n)]; out['r' + n] = computeRec(DB.sessions[0]).pct; });
+      return out;
+    }""")
+    check(r['r0'] == 60, '0 reps in reserve: step back')
+    check(r['r1'] == 65 and r['r2'] == 65, '1-2 reps in reserve: right effort, same load')
+    check(r['r3'] == 70, '3 reps in reserve: step up')
+    f = page.evaluate("""() => {
+      const pts = (kg) => Array.from({ length: 40 }, (_, i) => [i * 0.1, kg]);
+      T = { type: 'program', t0: 0, p: { program: 'strength', target: 30, tol: 10 }, adjustments: [], bands: [], reps: [],
+        plan: [{ kind: 'work', rep: 1, set: 1 }, { kind: 'rest' }, { kind: 'work', rep: 2, set: 1 }, { kind: 'rest' }, { kind: 'work', rep: 3, set: 1 }, { kind: 'rest', setBreak: true }, { kind: 'work', rep: 4, set: 2 }], idx: 0 };
+      T.reps[0] = { rep: 1, samples: pts(25), target: 30 }; closeRep(T.plan[0]);
+      const afterFirst = T.p.target, loss1 = T.reps[0].loss;
+      T.idx = 2; T.reps[1] = { rep: 2, samples: pts(21), target: T.p.target }; closeRep(T.plan[2]);
+      const res = { afterFirst, loss1, skip: !!T.skipSet, msgs: T.adjustments.length }; T = null; return res;
+    }""")
+    check(abs(f['loss1'] - 16.7) < 0.5 and f['afterFirst'] == 25, 'force 17% under target (limit 10%): load set to what was held, 25 kg')
+    check(f['skip'] and f['msgs'] == 2, 'past the limit again in the same set: the set ends early')
+    page.evaluate("""() => { DB.sessions = [{ id: 'p1', type: 'program', hand: 'L', date: new Date().toISOString(), params: { program: 'strength', pct: 65 },
+      metrics: { repsDone: 12, repsPlanned: 12, mean: 20 }, reps: [], trace: [[0, 0], [840, 0]], pain: {} }]; save(); switchView('history'); showSession(DB.sessions[0], 'detail'); }""")
+    page.select_option('#detailPain [data-k="rpe"]', '7'); page.wait_for_timeout(200)
+    check(page.evaluate('() => sessLoad(DB.sessions[0])') == 98, 'session RPE 7 × 14 min = 98 UA')
+    page.fill('#actMins', '45'); page.select_option('#actRpe', '6'); page.select_option('#actKind', 'run'); page.fill('#actNotes', 'Polar run')
+    page.click('#btnAddAct'); page.wait_for_timeout(200)
+    check(page.evaluate('() => DB.activities.length === 1 && DB.activities[0].rpe * DB.activities[0].mins === 270'), 'a 45 min run at RPE 6 is logged: 270 UA')
+    check('368 UA' in page.inner_text('#loadSummary'), 'this week adds both: 368 UA')
+    page.reload(); page.wait_for_timeout(900)
+    check(page.evaluate('() => DB.activities.length === 1 && DB.sessions[0].rpe === 7'), 'the load is kept after reload')
+    no_errors(page, 'effort and load')
+    page.close()
+
+
 def main():
     update = '--update' in sys.argv
     with App() as app:
@@ -378,6 +416,7 @@ def main():
         flow_warmup_resume(app)
         flow_push_goal(app)
         flow_rehab_step_back(app)
+        flow_effort_and_load(app)
     print(f'\n{"ALL PASSED" if not failures else str(len(failures)) + " FAILED"}')
     sys.exit(1 if failures else 0)
 
