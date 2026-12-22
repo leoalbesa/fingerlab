@@ -346,6 +346,22 @@ def flow_push_goal(app):
     page.close()
 
 
+def flow_rehab_step_back(app):
+    print('flow: rehab steps back after two sessions that could not hold the load')
+    page = app.open(empty({'bw': 80}))
+    r = page.evaluate("""() => {
+      const mk = (id, date, done, stopped) => ({ id, type: 'program', hand: 'L', date, stopped, pain: { during: 1 },
+        params: { program: 'strength', pct: 75 }, metrics: { repsDone: done, repsPlanned: 12, inZone: 80 }, adjustments: [] });
+      const a = mk('a', '2026-12-19T19:00:00Z', 4, true), b = mk('b', '2026-12-22T22:00:00Z', 2, true);
+      DB.sessions = [b, a];
+      return { first: computeRec(a), second: computeRec(b) };
+    }""")
+    check(r['first']['pct'] == 75, 'one failed session: repeat the load')
+    check(r['second']['pct'] == 70, 'two failed sessions in a row at 75%: step back to 70%')
+    no_errors(page, 'rehab step back')
+    page.close()
+
+
 def main():
     update = '--update' in sys.argv
     with App() as app:
@@ -361,6 +377,7 @@ def main():
         flow_kilter_import(app)
         flow_warmup_resume(app)
         flow_push_goal(app)
+        flow_rehab_step_back(app)
     print(f'\n{"ALL PASSED" if not failures else str(len(failures)) + " FAILED"}')
     sys.exit(1 if failures else 0)
 

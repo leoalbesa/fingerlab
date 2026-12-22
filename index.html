@@ -8,7 +8,7 @@ const CLIMBER_3D_PUBLIC = false;
 // Before the app shows, check it is the latest version: GitHub Pages and the browser can hand out an old copy for a few
 // minutes. build.txt holds the newest BUILD (tools/stamp_build.py writes both). If it differs, reload at once; with a slow
 // or no connection, show this copy after 0.8 s (the "New version available" bar still appears later).
-const BUILD = 'bb45a3af470f';
+const BUILD = '586d734a5467';
 (function () {
   if (!/^https?:/.test(location.protocol) || sessionStorage.getItem('fl-reloaded') === BUILD) return;
   const de = document.documentElement, show = () => { de.style.visibility = ''; }, ctl = new AbortController();
@@ -689,8 +689,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="translations.js?v=bb45a3af470f"></script>
-<script src="i18n.js?v=bb45a3af470f"></script>
+<script src="translations.js?v=586d734a5467"></script>
+<script src="i18n.js?v=586d734a5467"></script>
 <script>
 /* ================= helpers ================= */
 const $ = s => document.querySelector(s);
@@ -1928,10 +1928,15 @@ function computeRec(s) {
   const lo = Math.max(10, P.range[0] - 10);
   let next = pct, why, up = false, advance = null;
   const completed = (m.repsDone || 0) >= (m.repsPlanned || 0) && !s.stopped;
+  // twice in a row unable to hold the same load (stopped early, reps short, or lowered during the session): step back
+  const failed = x => (x.metrics.repsDone || 0) < (x.metrics.repsPlanned || 0) || x.stopped || (x.adjustments || []).length > 0;
+  const prev = DB.sessions.filter(x => x.type === 'program' && x.hand === s.hand && x.id !== s.id && x.date < s.date && x.params && x.metrics).sort(byDate).pop();
+  const failedTwice = failed(s) && prev && prev.params.program === s.params.program && prev.params.pct === pct && failed(prev);
   if (s.painStop || (pd != null && pd >= 5)) { next = pct - 2 * P.step; why = 'Pain reached 5+/10. Lower the load, rest the finger 1–2 days, and see your physio if it persists.'; }
   else if (pa != null && pa >= 3) { next = pct - P.step; why = 'Pain ' + pa + '/10 the next morning: the finger did not tolerate this load yet. Step back.'; }
   else if (pd != null && pd >= 3) { next = pct - P.step; why = 'Pain ' + pd + '/10 during the session. Step back a little.'; }
-  else if (!completed) { why = 'Session not completed. Repeat this load.'; }
+  else if (failedTwice) { next = pct - P.step; why = 'Second session in a row you could not hold ' + pct + '%: step back and build up again from there.'; }
+  else if (!completed) { why = 'Session not completed. Repeat this load once more.'; }
   else if (tooSoon(s)) { why = 'Done less than ' + (s.params.program === 'capacity' ? '6 h' : '48 h') + ' after your previous session, so it does not count toward progression (connective tissue needs that rest to respond again). Same load next time.'; }
   else if ((s.adjustments || []).length) { why = 'The load had to be lowered during the session. Repeat this load until you can hold it.'; }
   else if (m.inZone != null && m.inZone < 75) { why = 'Only ' + fmt(m.inZone, 0) + '% of the time in the zone. Repeat this load until it is steady (75% or more).'; }
