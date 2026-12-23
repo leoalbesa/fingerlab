@@ -8,7 +8,7 @@ const CLIMBER_3D_PUBLIC = false;
 // Before the app shows, check it is the latest version: GitHub Pages and the browser can hand out an old copy for a few
 // minutes. build.txt holds the newest BUILD (tools/stamp_build.py writes both). If it differs, reload at once; with a slow
 // or no connection, show this copy after 0.8 s (the "New version available" bar still appears later).
-const BUILD = '5ccfc554b486';
+const BUILD = '6237158907a3';
 (function () {
   if (!/^https?:/.test(location.protocol) || sessionStorage.getItem('fl-reloaded') === BUILD) return;
   const de = document.documentElement, show = () => { de.style.visibility = ''; }, ctl = new AbortController();
@@ -216,7 +216,7 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 .rung.now{background:#7c3aed;color:#fff;border-color:#7c3aed;font-weight:700}
 .rarr{color:var(--muted)}
 .prog{display:grid;gap:8px;margin:10px 0}
-.progcards{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.progcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px}
 @media (max-width:480px){.progcards{grid-template-columns:1fr}}
 .progcards button{text-align:left;padding:8px 10px;border-radius:12px;font-size:13px;line-height:1.3}
 .progcards button b{display:block;font-size:14px}
@@ -706,8 +706,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="translations.js?v=5ccfc554b486"></script>
-<script src="i18n.js?v=5ccfc554b486"></script>
+<script src="translations.js?v=6237158907a3"></script>
+<script src="i18n.js?v=6237158907a3"></script>
 <script>
 /* ================= helpers ================= */
 const $ = s => document.querySelector(s);
@@ -1097,7 +1097,7 @@ const TESTS = {
     params: [['reps', 'Reps', 24], ['work', 'On (s)', 7], ['rest', 'Off (s)', 3]] },
   endurance: { name: 'Endurance hold', oneHand: true, desc: 'Hold the target load as long as you can. Ends when force stays under the threshold for 1 s.',
     params: [['target', 'Target (kg)', 20], ['fail', 'Fail below (% target)', 80], ['max', 'Max time (s)', 300]] },
-  program: { name: 'Rehab program', desc: 'Automatic: enter your current max for this hand and grip, pick a program, and the app sets load, timing and rest, adjusts during the session and suggests the next load.', params: [] },
+  program: { name: 'Rehab & training program', desc: 'Automatic: enter your current max for this hand and grip, pick a program (rehab, or repeaters for a healthy hand), and the app sets load, timing and rest, adjusts during the session and suggests the next load.', params: [] },
   rehab: { hidden: true, name: 'Rehab (manual)', desc: 'Submaximal holds at a set load for injured fingers (e.g. pulleys). Keep the force in the green zone; it beeps low if you go over. Open hand loads the A2 pulley far less than crimping.',
     params: [['target', 'Target (kg)', 10], ['tol', 'Zone ± (%)', 10], ['work', 'Hold (s)', 10], ['rest', 'Rest (s)', 50], ['reps', 'Reps per set', 6], ['sets', 'Sets', 1], ['setRest', 'Rest between sets (s)', 120]] },
   free: { name: 'Free', desc: 'Records anything until you press Stop. Good for warm-ups or custom protocols.', params: [] }
@@ -1121,7 +1121,16 @@ const PROGRAMS = {
   heavy: { name: 'Heavy · late stage', range: [75, 90], start: 75, step: 2.5, rirAim: 2, rirUp: 3, loss: 10, work: 3, rest: 3, reps: 4, sets: 5, setRest: 90, freq: '2–3×/week, ≥48 h apart',
     why: '5 sets × 4 × 3 s at high load, the tendon-adaptation protocol of Bohm, Mersmann & Arampatzis (studied in the Achilles/patellar tendon, not pulleys). Only when submax strength at 75% is pain-free, and ideally with your physio\'s OK.' }
 };
-const PROG_ORDER = ['capacity', 'strength', 'heavy'];
+PROGRAMS.repeaters = { name: 'Repeaters 7:3 · training', training: true, range: [45, 75], start: 50, step: 2.5, rirAim: 2, rirUp: 3, loss: 10,
+  work: 7, rest: 3, reps: 7, sets: 6, setRest: 150, block: 10, freq: '2×/week, ≥48 h apart · a block of 10 sessions (5 weeks), then re-test your max',
+  why: 'Training for a healthy hand: 6 series of 7 × 7 s on / 3 s off, 2:30 between series, as in the 10-week hangboard program of Hermans et al. 2022 (Front Sports Act Living), which raised finger strength and endurance more than climbing alone. There the load went up through smaller holds; here it goes up in % of your max (an adaptation, not the exact protocol). Not for an injured finger: that one stays on its rehab program.' };
+// rehab programs follow each other (capacity → strength → heavy); training programs stand on their own
+const PROG_ORDER = ['capacity', 'strength', 'heavy'], TRAIN_ORDER = ['repeaters'];
+// sessions of a training program since the max its loads come from: the block ends after P.block of them
+function blockDone(hand, program, uptoDate) {
+  const st = progState(hand), from = st.maxDate || '';
+  return DB.sessions.filter(x => x.type === 'program' && x.hand === hand && x.params && x.params.program === program && !x.stopped && x.date > from && (!uptoDate || x.date <= uptoDate)).length;
+}
 function progState(hand) {
   DB.prog = DB.prog || {};
   DB.prog[hand] = DB.prog[hand] || { max: null, maxDate: null, program: 'capacity', pct: {}, rec: {} };
@@ -1954,7 +1963,7 @@ function setSessionHand(id, hand) {
 }
 function computeRec(s) {
   const P = PROGRAMS[s.params.program], pct = s.params.pct, m = s.metrics;
-  const pd = s.pain ? s.pain.during : null, pa = s.pain ? s.pain.after : null;
+  const pd = s.pain && s.pain.during != null ? s.pain.during : P.training ? 0 : null, pa = s.pain ? s.pain.after : null;
   const lo = Math.max(10, P.range[0] - 10);
   let next = pct, why, up = false, advance = null;
   const completed = (m.repsDone || 0) >= (m.repsPlanned || 0) && !s.stopped;
@@ -1966,17 +1975,20 @@ function computeRec(s) {
   else if (pa != null && pa >= 3) { next = pct - P.step; why = 'Pain ' + pa + '/10 the next morning: the finger did not tolerate this load yet. Step back.'; }
   else if (pd != null && pd >= 3) { next = pct - P.step; why = 'Pain ' + pd + '/10 during the session. Step back a little.'; }
   else if (failedTwice) { next = pct - P.step; why = 'Second session in a row you could not hold ' + pct + '%: step back and build up again from there.'; }
+  else if (P.training && blockDone(s.hand, s.params.program, s.date) >= P.block) { why = 'Block of ' + P.block + ' sessions done: re-test your max pull. The loads then come from your new max.'; }
   else if (!completed) { why = 'Session not completed. Repeat this load once more.'; }
   else if (tooSoon(s)) { why = 'Done less than ' + (s.params.program === 'capacity' ? '6 h' : '48 h') + ' after your previous session, so it does not count toward progression (connective tissue needs that rest to respond again). Same load next time.'; }
   else if ((s.adjustments || []).length) { why = 'The load had to be lowered during the session. Repeat this load until you can hold it.'; }
   else if (m.inZone != null && m.inZone < 75) { why = 'Only ' + fmt(m.inZone, 0) + '% of the time in the zone. Repeat this load until it is steady (75% or more).'; }
   else if (pd == null) { why = 'Rate your pain during the session (below) to get a progression.'; }
-  else if (s.rir === 0) { next = pct - P.step; why = 'Completed, but with nothing left in reserve: too close to failure for rehab. Step back a little.'; }
+  else if (s.rir === 0) { next = pct - P.step; why = P.training ? 'Completed, but with nothing left in reserve: too close to failure. Step back a little.' : 'Completed, but with nothing left in reserve: too close to failure for rehab. Step back a little.'; }
   else if (s.rir != null && s.rir < P.rirUp) { why = 'Right effort (' + s.rir + ' rep' + (s.rir === 1 ? '' : 's') + ' in reserve, aim about ' + P.rirAim + '). Repeat this load; step up once you finish with ' + P.rirUp + ' or more in reserve.'; }
+  else if (pct >= P.range[1] && P.training) { why = 'Top of the range: re-test your max pull, the loads then rise with it.'; }
   else if (pct >= P.range[1]) {
     const i = PROG_ORDER.indexOf(s.params.program); advance = i < PROG_ORDER.length - 1 ? PROG_ORDER[i + 1] : null;
     why = 'You completed the top of this program pain-free.' + (advance ? ' Next step: ' + PROGRAMS[advance].name + '. Re-test your max first (pain-free effort).' : ' Re-test your max.');
   }
+  else if (P.training) { next = pct + P.step; up = true; why = s.rir != null ? s.rir + '+ reps in reserve: step up.' : 'Completed without failing: step up. Rate reps in reserve for a finer suggestion.'; }
   else { next = pct + P.step; up = true; why = (s.rir != null ? s.rir + '+ reps in reserve, pain ' + pd + '/10: step up.' : 'Pain ' + pd + '/10 and steady on target: step up. Rate reps in reserve for a finer suggestion.') + ' Only if the finger feels fine tomorrow morning (2/10 or less).'; }
   next = Math.min(P.range[1], Math.max(lo, next));
   return { pct: next, why, up, advance };
@@ -2020,8 +2032,9 @@ function renderProgram() {
         ${st.max && st.maxGrip && st.maxGrip !== grip ? `Max measured in <b>${esc(st.maxGrip)}</b> – train in the same grip or re-test. ` : ''}
         ${hb && st.max ? `${fmt(st.max / hb * 100, 0)}% of your ${HAND[healthy].toLowerCase()} hand (${fmt(hb)} kg). ` : ''}
         ${days != null && days >= 14 ? `<br><b>Re-test your max:</b> last one was ${days} days ago. Use a pain-free effort and stop if pain goes above 2/10.` : ''}</div></div>
-    <div><label>2 · Program</label><div class="progcards">${PROG_ORDER.map(k => { const q = PROGRAMS[k]; return `<button data-prog="${k}" class="${k === st.program ? 'active' : ''}"><b>${q.name}</b>${q.range[0]}–${q.range[1]}% · ${q.sets > 1 ? q.sets + ' × ' : ''}${q.reps} × ${q.work} s</button>`; }).join('')}</div>
-      <div class="helper">${P.why}<br><b>How often:</b> ${P.freq}.</div></div>
+    <div><label>2 · Program</label><div class="progcards">${PROG_ORDER.concat(TRAIN_ORDER).map(k => { const q = PROGRAMS[k]; return `<button data-prog="${k}" class="${k === st.program ? 'active' : ''}"><b>${q.name}</b>${q.range[0]}–${q.range[1]}% · ${q.sets > 1 ? q.sets + ' × ' : ''}${q.reps} × ${q.work} s</button>`; }).join('')}</div>
+      <div class="helper">${P.why}<br><b>How often:</b> ${P.freq}.</div>
+      ${P.training ? (() => { const n = blockDone(hand, st.program); return `<div class="${n >= P.block ? 'warn' : 'helper'}"><b>Block:</b> session ${Math.min(n + 1, P.block)} of ${P.block} since your max of ${st.maxDate ? new Date(st.maxDate).toLocaleDateString('en-US') : '—'}.${n >= P.block ? ' Block done: re-test your max pull before the next session.' : ''}</div>`; })() : ''}</div>
     <div><label>3 · Intensity</label><div class="inten"><button id="progMinus">−</button><div class="pv">${pp.pct}%<small>${pp.target != null ? pp.target + ' kg' : 'enter max'}</small></div><button id="progPlus">+</button>
       <span class="muted" style="font-size:13px">Program range ${P.range[0]}–${P.range[1]}%</span></div></div>
     ${rec ? `<div class="rec"><b>Suggested: ${rec.pct}%</b> — ${esc(rec.why)}${rec.pct !== pp.pct ? ` <button class="small" id="progApplyRec">Use ${rec.pct}%</button>` : ''}${rec.advance ? ` <button class="small" id="progAdvance">Switch to ${PROGRAMS[rec.advance].name}</button>` : ''}</div>` : ''}

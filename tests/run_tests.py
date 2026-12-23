@@ -400,6 +400,30 @@ def flow_effort_and_load(app):
     page.close()
 
 
+def flow_training_repeaters(app):
+    print('flow: repeaters training program for a healthy hand')
+    page = app.open(empty({'bw': 80}))
+    r = page.evaluate("""() => {
+      const st = progState('R'); st.max = 74.6; st.maxDate = '2026-12-19T10:00:00Z'; st.program = 'repeaters';
+      const mk = (id, day, rir) => ({ id, type: 'program', hand: 'R', date: '2026-12-' + day + 'T18:00:00Z', stopped: false, rir,
+        params: { program: 'repeaters', pct: 50 }, metrics: { repsDone: 42, repsPlanned: 42, inZone: 85 }, adjustments: [] });
+      DB.sessions = [mk('a', 21, 3)];
+      const first = computeRec(DB.sessions[0]);
+      DB.sessions = Array.from({ length: 10 }, (_, i) => mk('b' + i, 20 + i, 2));
+      const last = computeRec(DB.sessions[9]);
+      const pp = progPlanParams('R');
+      return { first, last, pp };
+    }""")
+    check(r['first']['pct'] == 52.5, 'no pain rating needed on a healthy hand: 3 reps in reserve steps up 2.5%')
+    check('re-test your max' in r['last']['why'], 'after 10 sessions the block asks for a new max pull')
+    check(r['pp']['work'] == 7 and r['pp']['rest'] == 3 and r['pp']['reps'] == 7 and r['pp']['sets'] == 6, 'the session is 6 series of 7 × 7:3')
+    page.evaluate("() => { switchView('train'); DB.settings.test = 'program'; $('#hand').value = 'R'; renderTestPicker(); renderProgram(); }")
+    txt = page.inner_text('#progPanel')
+    check('Repeaters 7:3' in txt and 'Block:' in txt, 'the program card and the block counter show')
+    no_errors(page, 'training repeaters')
+    page.close()
+
+
 def main():
     update = '--update' in sys.argv
     with App() as app:
@@ -417,6 +441,7 @@ def main():
         flow_push_goal(app)
         flow_rehab_step_back(app)
         flow_effort_and_load(app)
+        flow_training_repeaters(app)
     print(f'\n{"ALL PASSED" if not failures else str(len(failures)) + " FAILED"}')
     sys.exit(1 if failures else 0)
 
