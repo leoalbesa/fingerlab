@@ -424,6 +424,29 @@ def flow_training_repeaters(app):
     page.close()
 
 
+def flow_healthy_reference(app):
+    print('flow: healthy hand reference = best of the last 6 weeks')
+    page = app.open(empty({'bw': 80}))
+    r = page.evaluate("""() => {
+      const ago = n => new Date(Date.now() - n * 864e5).toISOString(), g = curGrip();
+      const mx = (id, hand, n, kg) => ({ id, type: 'max', hand, grip: g, date: ago(n), metrics: { peak: kg }, reps: [] });
+      DB.injuries = [{ id: 'i1', hand: 'L', finger: 'middle', structure: 'A2 pulley', grade: 'I', date: ago(60).slice(0, 10) }]; DB.settings.activeInjury = 'i1';
+      DB.sessions = [mx('r0', 'R', 80, 80), mx('r1', 'R', 20, 74), mx('r2', 'R', 2, 70), mx('l1', 'L', 1, 55)];
+      const d1 = fingerDeficit(), b1 = healthyBestMax('R', g);
+      DB.sessions = [mx('r0', 'R', 80, 80), mx('r1', 'R', 60, 74), mx('r2', 'R', 2, 70), mx('l1', 'L', 1, 55)];
+      const b2 = healthyBestMax('R', g);
+      DB.sessions = [mx('r0', 'R', 80, 80), mx('l1', 'L', 1, 55)];
+      const b3 = healthyBestMax('R', g);
+      return { d1, b1, b2, b3, badge: allTimeBestMax('R', g) };
+    }""")
+    check(r['b1'] == 74 and r['d1']['ok'] == 74 and r['d1']['inj'] == 55, 'an off day (70) does not lower the reference: best of 6 weeks, 74 kg')
+    check(r['b2'] == 70, 'a peak older than 6 weeks does not count: 70 kg')
+    check(r['b3'] == 80, 'nothing in 6 weeks: the latest one, 80 kg')
+    check(r['badge'] == 80, 'badges still use the best ever')
+    no_errors(page, 'healthy reference')
+    page.close()
+
+
 def main():
     update = '--update' in sys.argv
     with App() as app:
@@ -442,6 +465,7 @@ def main():
         flow_rehab_step_back(app)
         flow_effort_and_load(app)
         flow_training_repeaters(app)
+        flow_healthy_reference(app)
     print(f'\n{"ALL PASSED" if not failures else str(len(failures)) + " FAILED"}')
     sys.exit(1 if failures else 0)
 

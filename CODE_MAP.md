@@ -36,6 +36,7 @@ Sections are marked `/* ================= name ================= */`, in this or
 | profiles | `switchProfile`, `renderProfiles` | Clinic mode, up to 300 profiles. |
 | move data between profiles | `initMove`, `moveSelected`, `mergeSelected` | |
 | sections the user can switch on/off | `applyModules`, `MOD(k)` | Game, weight, Kilter, outdoor, taping. |
+| healthy-hand reference | `healthyRef`, `healthyBestMax`, `fingerDeficit`, `lsiOf` | The healthy hand is compared by its best result of the last `REF_DAYS` (6 weeks), else its latest; the injured hand by its latest. Badges use `allTimeBestMax`. |
 | test definitions | `TESTS`, `PROGRAMS`, `getParams`, `activeInjury` | `TESTS` entries carry per-test flags (`oneHand`, `hidden`). |
 | single-finger isolation and wall-anchor setups | `curGrip`, `fingerDeficit`, `renderIsoNote` | The finger and wall setup are part of the grip key, so results never mix. |
 | live data, Bluetooth, demo simulator, sound & wake lock | `ingest`, `connectBt`, `startDemo`, `beep` | Progressor API and Demo mode. |

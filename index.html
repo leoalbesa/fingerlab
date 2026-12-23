@@ -8,7 +8,7 @@ const CLIMBER_3D_PUBLIC = false;
 // Before the app shows, check it is the latest version: GitHub Pages and the browser can hand out an old copy for a few
 // minutes. build.txt holds the newest BUILD (tools/stamp_build.py writes both). If it differs, reload at once; with a slow
 // or no connection, show this copy after 0.8 s (the "New version available" bar still appears later).
-const BUILD = '6237158907a3';
+const BUILD = '31883c7a1462';
 (function () {
   if (!/^https?:/.test(location.protocol) || sessionStorage.getItem('fl-reloaded') === BUILD) return;
   const de = document.documentElement, show = () => { de.style.visibility = ''; }, ctl = new AbortController();
@@ -706,8 +706,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="translations.js?v=6237158907a3"></script>
-<script src="i18n.js?v=6237158907a3"></script>
+<script src="translations.js?v=31883c7a1462"></script>
+<script src="i18n.js?v=31883c7a1462"></script>
 <script>
 /* ================= helpers ================= */
 const $ = s => document.querySelector(s);
@@ -1158,7 +1158,7 @@ function lsiOf(s, inj) {
   const v = s.metrics[k]; if (v == null) return null;
   const refs = DB.sessions.filter(x => x.type === refType && x.hand === healthy && x.grip === s.grip && x.metrics[rk] > 0).sort(byDate);
   if (!refs.length) return null;
-  const ref = refs.filter(x => x.date <= s.date).pop() || refs[0];
+  const ref = healthyRef(healthy, s.grip, refType, rk, s.date) || refs[0]; // best of the 6 weeks before, else the first one
   return v / ref.metrics[rk] * 100;
 }
 function getVal(s, k, inj) {
@@ -1167,7 +1167,17 @@ function getVal(s, k, inj) {
   if (k === 'lsi') return lsiOf(s, inj);
   return s.metrics[k];
 }
-function healthyBestMax(hand, grip) {
+// The healthy hand's reference: its best result of the last REF_DAYS up to a date, so one off test day does not shrink
+// it and a peak from months ago does not inflate it. With nothing that recent, its latest result before that date.
+const REF_DAYS = 42;
+function healthyRef(hand, grip, type = 'max', key = 'peak', at = new Date().toISOString()) {
+  const a = DB.sessions.filter(s => s.type === type && s.hand === hand && s.grip === grip && s.metrics && s.metrics[key] > 0 && s.date <= at).sort(byDate);
+  if (!a.length) return null;
+  const from = new Date(Date.parse(at) - REF_DAYS * 864e5).toISOString(), win = a.filter(s => s.date >= from);
+  return win.length ? win.reduce((b, s) => s.metrics[key] > b.metrics[key] ? s : b) : a[a.length - 1];
+}
+function healthyBestMax(hand, grip) { const r = healthyRef(hand, grip); return r ? r.metrics.peak : null; }
+function allTimeBestMax(hand, grip) { // badges only: the best ever
   const a = DB.sessions.filter(s => s.type === 'max' && s.hand === hand && s.grip === grip && s.metrics.peak > 0);
   return a.length ? Math.max(...a.map(s => s.metrics.peak)) : null;
 }
@@ -1184,11 +1194,11 @@ function curGrip() {
   const f = $('#isoFinger').value, w = $('#setup').value === 'wall';
   return $('#grip').value + (f ? ' · ' + f + ' finger only' : '') + (w ? ' · wall anchor' : '');
 }
-function fingerDeficit() { // injured vs healthy hand, same finger setup, latest max pull of each
+function fingerDeficit() { // injured hand's latest max pull vs the healthy hand's best of the last REF_DAYS, same finger setup
   const inj = activeInjury(); if (!inj) return null;
   const g = curGrip(), other = inj.hand === 'L' ? 'R' : 'L';
   const last = h => DB.sessions.filter(s => s.type === 'max' && s.hand === h && s.grip === g && s.metrics && s.metrics.peak).sort((a, b) => a.date < b.date ? 1 : -1)[0];
-  const a = last(inj.hand), b = last(other); if (!a || !b || !b.metrics.peak) return null;
+  const a = last(inj.hand), b = healthyRef(other, g); if (!a || !b || !b.metrics.peak) return null;
   return { inj: a.metrics.peak, ok: b.metrics.peak, pct: Math.max(0, Math.round((1 - a.metrics.peak / b.metrics.peak) * 100)) };
 }
 // Hand = Both on a one-hand test: one hand after the other, unless "Both at once" is picked
@@ -1200,7 +1210,7 @@ function renderIsoNote() {
     parts.push('<b>One finger:</b> put that finger on its own small hold, or in a loop around its middle segment, clipped to the Progressor so it can pull down a little. Hold a fixed handle or edge with the other fingers so the device measures only that finger. Compare it with the same finger on the other hand.');
     parts.push('<b>One-finger crimp test (Iruretagoiena-Urbieta et al. 2020):</b> injured hand first, then the other hand, 3 maximal pulls of 5 s each on a 20 mm edge, and stop at the first pain. In climbers with A2 or A4 injuries, the one-finger force deficit was linked to pulley damage on ultrasound; whole-hand crimps were not. A deficit above about 41% matched a tendon–bone distance over 2 mm. Use it to follow your recovery, not to diagnose yourself.');
   }
-  const d = fingerDeficit(); if (d) parts.push(`<b>Your deficit:</b> ${d.pct}% weaker than ${f ? 'the same finger on ' : ''}the other hand (${fmt(d.inj, 1)} kg vs ${fmt(d.ok, 1)} kg).`);
+  const d = fingerDeficit(); if (d) parts.push(`<b>Your deficit:</b> ${d.pct}% weaker than ${f ? 'the same finger on ' : ''}the other hand (${fmt(d.inj, 1)} kg, latest, vs ${fmt(d.ok, 1)} kg, its best of the last ${REF_DAYS / 7} weeks).`);
   $('#bothMode').classList.toggle('hidden', !($('#hand').value === 'B' && TESTS[DB.settings.test].oneHand));
   if ($('#hand').value === 'B' && TESTS[DB.settings.test].oneHand && !splitBoth(DB.settings.test)) parts.push('<b>Both at once:</b> both hands pull on the same Progressor together; the result is saved as Both.');
   if (splitBoth(DB.settings.test)) {
@@ -3946,7 +3956,7 @@ function symmetry() {
   const weak = inj ? inj.hand : null; let best = null;
   const grips = [...new Set(DB.sessions.filter(s => s.type === 'max').map(s => s.grip))];
   grips.forEach(g => {
-    const L = healthyBestMax('L', g), R = healthyBestMax('R', g); if (!L || !R) return;
+    const L = allTimeBestMax('L', g), R = allTimeBestMax('R', g); if (!L || !R) return;
     const r = weak ? (weak === 'L' ? L / R : R / L) : Math.min(L, R) / Math.max(L, R);
     best = best == null ? r : Math.max(best, r);
   });
